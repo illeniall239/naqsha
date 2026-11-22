@@ -9,11 +9,16 @@ export type NaqshaProgressRow = {
   max?: number;
   valueText: string;
   // What it is: command, tool call, monitor, workflow, agent (counted as
-  // running), or build, plan, tasks, context, limit, wakeup, schedule, compaction.
+  // running), or build, step, step-limit, step-done, plan, tasks, context, limit,
+  // wakeup, schedule, compaction.
   kind: string;
   // Shown only while Claude is working (the build, the plan, the task list,
   // context and limits); the rest show whenever they run.
   whileWorking?: boolean;
+  // A step past its limit (kind "step-limit"): which, of which plan, its title.
+  step?: string;
+  slug?: string;
+  title?: string;
 };
 
 // A background command, monitor or workflow still running, kept so a reload of

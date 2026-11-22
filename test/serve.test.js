@@ -146,5 +146,11 @@ test('bad submissions are refused', async t => {
   assert.equal(checkSubmission({ comments: [{ section: 'screenSC2', text: 'tighter list rows' }] }), null, 'a comment on one screen of a design');
   assert.match(checkSubmission({ comments: [{ section: 'risks', text: '  ' }] }), /some text/);
   assert.equal(checkSubmission({ answers: [{ id: 'D12', choice: ['A'] }] }), null);
+  // An id Claude gave a follow-up (Q12b) can't make the page refuse the whole send.
+  assert.equal(checkSubmission({ answers: [{ id: 'Q12b', choice: ['Yes'] }] }), null);
+  assert.match(checkSubmission({ answers: [{ id: 'Q 1' }] }), /id like Q1/);
+  assert.match(checkSubmission({ answers: [{ id: '../Q1' }] }), /id like Q1/);
+  // A note alone is an answer the user wrote.
+  assert.equal(checkSubmission({ answers: [{ id: 'Q2', choice: [], text: '', note: 'only on weekdays' }] }), null);
   assert.deepEqual(fs.readdirSync(dir).filter(f => f === 'inbox'), [], 'nothing refused was stored');
 });

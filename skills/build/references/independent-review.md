@@ -15,6 +15,18 @@ step's working set (`plan-tool.js step`) says whether this step needs one, and w
   to several systems, run concurrently or cache, and steps that prove a hot path.
 - **thorough**: every step.
 
+How deep it goes also follows the effort, and the working set says which:
+
+- **standard** and **light:** at most two rounds. The reviewer reruns the step's own tests,
+  its doneWhen checks and the security checks; the whole suite only when the notes show no
+  passing run at the commit under review. It never runs the app, an emulator or a device
+  suite: whoever lands the step walks it. A re-check reads only the fix and runs the tests
+  it touches. A finding that isn't blocking is listed, never a reason for another round.
+- **thorough:** up to three rounds, and the reviewer reruns every check, the whole suite
+  included, at each round.
+
+Security never scales down: a threat mitigation's attack test is rerun at every depth.
+
 When it's required, run it after your own review (`code-quality.md`) and before you set
 the step `done`. When it isn't, your own review is the check, and you say so in the notes.
 **At the finish, always:** a separate review of the whole change against the whole plan,
@@ -38,10 +50,11 @@ whatever the effort.
    - **Non-blocking:** fix it if it's cheap and inside the step; otherwise list it in the
      notes for the user.
 4. Send the fixes and rebuttals back to the same reviewer (SendMessage) for a re-check:
-   it checks each finding against the fix and its new test, runs the tests the fixes
-   touch, and runs the whole suite once at the new commit (in the background while it
-   reads the fix). Repeat until it reports no blocking findings. After three rounds, or if you and the
-   reviewer still disagree, stop and bring it to the user with both sides.
+   it checks each finding against the fix and its new test, and runs the tests the fixes
+   touch. At thorough it also runs the whole suite once at the new commit (in the
+   background while it reads the fix). Repeat until it reports no blocking findings. After
+   the depth's last round (two at standard, three at thorough), or if you and the reviewer
+   still disagree, stop and bring it to the user with both sides.
 5. In the step's notes: the verdict, the number of rounds, each finding and what happened
    to it (fixed, rebutted with evidence, or left for the user), and what the reviewer said
    it didn't check.
@@ -89,8 +102,12 @@ Check, in this order:
    systems with nothing tying them together, check-then-act, a cache key missing the user,
    a setting not checked at startup, docs left behind).
 8. Evidence: rerun the step's doneWhen checks and security checks, once, at the commit
-   under review. Start the whole suite in the background with its output in a file as you
-   begin, and read its result here, so the review goes on while it runs. Does every pass
+   under review. At the depth the working set gives ("Independent review"): thorough
+   starts the whole suite in the background with its output in a file as you begin, and
+   reads its result here, so the review goes on while it runs; standard reruns the whole
+   suite only if the notes show no passing run at this commit, and never runs the app, an
+   emulator or a device suite. Put independent reads and commands in one message as
+   parallel tool calls. Does every pass
    claimed in the notes reproduce? Where the working set has a baseline, compare by name:
    anything failing now that isn't in it is this step's. Was the app walked as run-like-a-user.md requires?
 

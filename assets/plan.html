@@ -252,6 +252,7 @@ label.option { display: block; cursor: pointer; }
 .chosen-line b { color: var(--ok); }
 details.more { margin-top: 12px; }
 details.more > summary { cursor: pointer; color: var(--accent); font-size: .88rem; }
+.followup { margin: 2px 0 8px; font-size: .88rem; color: var(--ink-2); }
 details.answered { margin-top: 18px; }
 details.answered > summary { cursor: pointer; color: var(--ink-2); font-size: .9rem; margin-bottom: 12px; }
 .phase-nav { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 18px; }
@@ -431,7 +432,8 @@ const openItems = p => [
   ...(Array.isArray(p.questions) ? p.questions.filter(q => q.status !== 'answered') : []),
   ...(Array.isArray(p.decisions) ? p.decisions.filter(d => d.status !== 'decided') : []),
 ];
-const answered = a => !!a && (a.choice.length > 0 || a.text.trim() !== '');
+// A note alone counts: whatever the user wrote is theirs to send.
+const answered = a => !!a && (a.choice.length > 0 || a.text.trim() !== '' || (a.note || '').trim() !== '');
 const unsent = (id, a) => answered(a) && draft.sent[id] !== JSON.stringify(a);
 const answerText = a => !a ? '' : typeof a === 'string' ? a
   : [(a.choice || []).join(', '), a.text, a.note && `(${a.note})`].filter(Boolean).join(' · ');
@@ -442,6 +444,15 @@ const choice = (id, value, multiple, rec) => `<label class="choice${rec ? ' rec'
 const ownAnswer = (id, label) => `<input type="text" data-id="${esc(id)}" data-f="text" placeholder="${label}" aria-label="${esc(id)}: ${label}">`;
 const noteBox = id => `<textarea data-id="${esc(id)}" data-f="note" rows="2" placeholder="Notes for Claude (optional)" aria-label="${esc(id)}: notes"></textarea>`;
 const sentLine = id => draft.sent[id] ? `<p class="sent" data-sent="${esc(id)}"></p>` : '';
+
+// A follow-up names the question it follows (followUpOf), so it shows beside
+// the answer that raised it instead of looking like one never answered.
+function followUp(x) {
+  if (!x.followUpOf || !plan) return '';
+  const was = arr(plan.questions).find(q => q.id === x.followUpOf) || arr(plan.decisions).find(d => d.id === x.followUpOf);
+  const said = !was ? '' : was.status === 'answered' ? answerText(was.answer) : was.status === 'decided' ? String(was.choice || '') : '';
+  return `<p class="followup">Follow-up on ${idChip(x.followUpOf)}${said ? `, which you answered: <b>${txt(said)}</b>` : ''}</p>`;
+}
 
 function question(q, ask) {
   const opts = Array.isArray(q.options) ? q.options : [];
@@ -458,7 +469,7 @@ function question(q, ask) {
   }
   return `<div class="q-card" id="${esc(q.id)}">
       <div class="q-h">${idChip(q.id)}<h4>${txt(q.question)}</h4>${pill(q.status || 'open')}</div>
-      ${q.why ? `<p class="q-why">${txt(q.why)}</p>` : ''}${body}</div>`;
+      ${followUp(q)}${q.why ? `<p class="q-why">${txt(q.why)}</p>` : ''}${body}</div>`;
 }
 
 // A rendered clip from the demo's renders/ folder.
@@ -493,7 +504,7 @@ function decision(d, ask, idPrefix = '') {
     ['Consequences', d.consequences && txt(d.consequences)], ['How we’ll know', d.confirmation && txt(d.confirmation)]]);
   return `<div class="dec" id="${esc(idPrefix + d.id)}">
       <div class="q-h">${idChip(d.id)}<h4>${txt(d.question)}</h4>${pill(d.status)}</div>
-      ${decided ? `<div class="chosen-line"><b>Chose ${txt(d.choice)}</b> <span class="muted small">· ${esc(d.decidedBy)}</span>${d.note ? `<div class="small">${txt(d.note)}</div>` : ''}</div>
+      ${followUp(d)}${decided ? `<div class="chosen-line"><b>Chose ${txt(d.choice)}</b> <span class="muted small">· ${esc(d.decidedBy)}</span>${d.note ? `<div class="small">${txt(d.note)}</div>` : ''}</div>
         <details class="more"${visual ? ' open' : ''}><summary>Why, and the ${opts.length} options compared</summary>${why}${grid}</details>` : grid + why}
       ${pick ? ownAnswer(d.id, 'Something else (instead of the options above)') + noteBox(d.id) + sentLine(d.id) : ''}
     </div>`;
@@ -1171,7 +1182,8 @@ function updateBar() {
   const done = open.filter(d => answered(draft.answers[d.id])).length;
   const comments = Object.values(draft.comments).filter(t => t.trim()).length;
   updatePhases();
-  count.textContent = [open.length ? `${done} of ${open.length} answered` : '', comments ? `${comments} comment${comments > 1 ? 's' : ''}` : '']
+  const follow = open.filter(d => d.followUpOf).length;
+  count.textContent = [open.length ? `${done} of ${open.length} answered${follow ? ` (${follow} ${follow > 1 ? 'are follow-ups' : 'is a follow-up'} to earlier answers)` : ''}` : '', comments ? `${comments} comment${comments > 1 ? 's' : ''}` : '']
     .filter(Boolean).join(' · ') || 'Nothing to send yet';
   app.querySelector('[data-action="send"]').disabled = toSend().nothing;
 }

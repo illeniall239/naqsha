@@ -386,3 +386,77 @@ test('two copies of naqsha draw one set of bars', async ($, on) => {
   expect(text).toContain('something else')
   await ui.unmount()
 })
+
+test("a step's active time is split by what ran for it, and past the limit the row asks", async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000 })
+  const plan = 'window.NAQSHA = ' + JSON.stringify({
+    meta: { title: 'Bachato', slug: 'bachato', status: 'building', buildMode: 'crew' },
+    steps: [{ id: 'S1', status: 'done' }, { id: 'S2', status: 'doing', title: 'Encrypted local store' }, { id: 'S3', status: 'todo' }],
+  }) + ';\n'
+  const config = JSON.stringify({ stepLimitMinutes: 2 })
+  const submitted: string[] = []
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('agent.list', () => ({ value: [{ id: 'a1', status: 'running', type: 'general-purpose', description: 'Nyx · build S2' }] }))
+  on('agent.limits', () => ({ value: { concurrent: 10 } }))
+  on('session.cwd', () => ({ value: '/project' }))
+  on('session.usage', () => ({ deny: 'none' }))
+  on('tool.call', () => new Promise(() => {}))
+  on('fs.stat', (_, e) => (e.path.endsWith('.output') ? { deny: 'missing' } : { value: { kind: 'file', size: 10, mtimeMs: 5, isLink: false } }))
+  on('fs.read', (_, e) => ({ value: e.path.endsWith('state.json') ? JSON.stringify({ phase: 'approved', plan: 'docs/plans/bachato' }) : e.path.endsWith('naqsha.json') ? config : plan }))
+  on('prompt.submit', (_, e) => { submitted.push(e.text); return { text: e.text } })
+  on('ui.toast', () => ({ value: undefined }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+
+  await $.session.start({ cwd: '/project', surface: 'terminal', isInteractive: true })
+  // The worker builds for a minute, then runs the emulator suite for a minute and a half.
+  await $.turn.start({ text: '', turnId: 't1', agentId: 'a1' })
+  await clock.advance(60_000)
+  $.tool.call({ tool: 'Bash', command: './gradlew connectedDebugAndroidTest', description: 'Emulator suite', agentId: 'a1', tool_use_id: 'u1' }).catch(() => {})
+  await clock.advance(90_000)
+
+  let ui = await $.ui.mount({ ...BAND, surface: 'terminal', props: { ...BAND.props, isWorking: false } })
+  let text = (await ui.find({ type: 'Box' }))?.text ?? ''
+  expect(text).toContain('S2 Encrypted local store')
+  expect(text).toMatch(/2m active · build 2m · device 1m/)
+  expect(text).not.toContain('Claude 2m')
+  expect(text).toContain('has run past the 2m step limit')
+  await ui.unmount()
+
+  // The user presses 2: Claude is told, and the question goes.
+  ui = await $.ui.mount({ ...BAND, surface: 'terminal', props: { ...BAND.props, isWorking: false } })
+  await ui.press({ key: 'limit-review-S2' })
+  expect(submitted.length).toBe(1)
+  expect(submitted[0]).toContain("S2 (Encrypted local store) has run 2m active · build 2m · device 1m, past the 2m step limit. The user pressed: end this step's review")
+  await clock.advance(2_000)
+  await ui.unmount()
+  ui = await $.ui.mount({ ...BAND, surface: 'terminal', props: { ...BAND.props, isWorking: false } })
+  expect((await ui.find({ type: 'Box' }))?.text ?? '').not.toContain('has run past')
+  await ui.unmount()
+})
+
+test('time the user spends answering a question is not counted', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000 })
+  const plan = 'window.NAQSHA = ' + JSON.stringify({
+    meta: { title: 'X', slug: 'x', status: 'building', buildMode: 'solo' },
+    steps: [{ id: 'S1', status: 'doing', title: 'One' }],
+  }) + ';\n'
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('agent.list', () => ({ value: [] }))
+  on('session.cwd', () => ({ value: '/project' }))
+  on('session.usage', () => ({ deny: 'none' }))
+  on('tool.call', () => new Promise(() => {}))
+  on('fs.stat', () => ({ value: { kind: 'file', size: 10, mtimeMs: 5, isLink: false } }))
+  on('fs.read', (_, e) => ({ value: e.path.endsWith('state.json') ? JSON.stringify({ phase: 'approved', plan: 'docs/plans/x' }) : e.path.endsWith('naqsha.json') ? '{}' : plan }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+
+  await $.session.start({ cwd: '/project', surface: 'terminal', isInteractive: true })
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await clock.advance(3 * 60_000 + 30_000)
+  $.tool.call({ tool: 'AskUserQuestion', questions: [], tool_use_id: 'q1' }).catch(() => {})
+  await clock.advance(4 * 60_000)
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const text = (await ui.find({ type: 'Box' }))?.text ?? ''
+  expect(text).toMatch(/S1 One/)
+  expect(text).toMatch(/3m active · build 3m · limit 2h 00m/)
+  await ui.unmount()
+})

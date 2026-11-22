@@ -142,16 +142,16 @@ test('the independent review goes where the risk is, scaled by effort', () => {
   const file = planFile({ security: { threats: [{ id: 'T1', threat: 'x', mitigation: 'y', step: 'S2' }] } });
   const review = id => /## Independent review\n(.*)/.exec(tool(['step', file, id]).stdout)[1];
 
-  assert.match(review('S1'), /^Required: it changes data or an API\.$/, 'standard is the default');
-  assert.match(review('S2'), /^Required: it builds a threat mitigation; it proves a hot path\.$/);
+  assert.match(review('S1'), /^Required: it changes data or an API\. Depth: /, 'standard is the default');
+  assert.match(review('S2'), /^Required: it builds a threat mitigation; it proves a hot path\. Depth: /);
   assert.match(review('S3'), /^Not needed for this step \(effort standard: no threat mitigation, data or API change, concurrency or caching, or hot path\)\. .*finish review covers it/);
 
   tool(['set-meta', file], '{"effort":"light"}');
   assert.match(review('S1'), /^Not needed .*effort light: no threat mitigation\)/, 'light reviews only security work');
-  assert.match(review('S2'), /^Required: it builds a threat mitigation\.$/, 'security is never scaled down');
+  assert.match(review('S2'), /^Required: it builds a threat mitigation\. Depth: /, 'security is never scaled down');
 
   tool(['set-meta', file], '{"effort":"thorough"}');
-  for (const id of ['S1', 'S2', 'S3']) assert.match(review(id), /^Required: effort is thorough: every step\.$/);
+  for (const id of ['S1', 'S2', 'S3']) assert.match(review(id), /^Required: effort is thorough: every step\. Depth: /);
 
   assert.match(tool(['set-meta', file], '{"effort":"extreme"}').stderr, /light, standard, thorough/);
 });
@@ -447,4 +447,72 @@ test('a demo rolls its storyline ideas the way a design rolls its worlds', t => 
   assert.match(r.stdout, /^Dealt 3 of 7: lead \d \(Device \d \+ Form \d\)/);
   assert.match(r.stdout, /Write these as the storylines/);
   assert.equal(readPlan(file).story.roll.dealt.length, 3);
+});
+
+test('the next step builds while one is in review, never on its files or after it', () => {
+  const file = planFile();
+  const plan = readPlan(file);
+  plan.meta.crewParallel = 1;
+  plan.steps[0].status = 'doing';
+  plan.steps[2].dependsOn = ['S1'];
+  fs.writeFileSync(file, `window.NAQSHA = ${JSON.stringify(plan)};\n`);
+  assert.match(tool(['ready', file]).stdout, /Start now: nothing/, 'S1 building holds the one slot');
+  const r = tool(['ready', file, 'S1']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /0 building, 1 in review \(S1\)/);
+  assert.match(r.stdout, /Start now: S2$/m, 'S2 shares nothing with S1 and needs nothing from it');
+  assert.match(r.stdout, /S3 \(after S1\)/, 'a step that needs S1 waits for it to land');
+  plan.steps[1].files = plan.steps[0].files;
+  fs.writeFileSync(file, `window.NAQSHA = ${JSON.stringify(plan)};\n`);
+  assert.match(tool(['ready', file, 'S1']).stdout, /S2 \(shares db\/migrations/, 'nor one on its files');
+  assert.match(tool(['ready', file, 'S2']).stderr, /must be steps in progress; S2 isn't/);
+});
+
+test('a project remembers how its last build ran, and the next plan is told', () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'naqsha-proj-')));
+  fs.mkdirSync(path.join(root, '.git'));
+  const dir = path.join(root, 'docs', 'plans');
+  fs.mkdirSync(dir, { recursive: true });
+  const write = (slug) => {
+    const f = path.join(dir, slug, 'plan.js');
+    fs.mkdirSync(path.dirname(f));
+    fs.writeFileSync(f, `window.NAQSHA = ${JSON.stringify({ meta: { title: slug, status: 'approved' }, steps: [{ id: 'S1', title: 'x', status: 'todo' }] })};\n`);
+    return f;
+  };
+  const first = write('one');
+  assert.doesNotMatch(tool(['status', first]).stdout, /Last build/);
+  assert.equal(tool(['set-meta', first], '{"status":"building","buildReview":"run","buildMode":"crew"}').status, 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, '.claude', 'naqsha.json'), 'utf8')), { build: { buildReview: 'run', buildMode: 'crew' } });
+  const second = write('two');
+  assert.match(tool(['status', second]).stdout, /Last build in this project: run through, crew\. Use the same \(set-meta with \{"buildReview":"run","buildMode":"crew"\}\)/);
+  tool(['set-meta', second], '{"buildReview":"pause"}');
+  assert.match(tool(['status', second]).stdout, /Last build in this project: crew\./, 'what this plan has set is its own');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, '.claude', 'naqsha.json'), 'utf8')).build.buildReview, 'pause');
+});
+
+test('the review depth follows the effort', () => {
+  const file = planFile();
+  assert.match(tool(['step', file, 'S2']).stdout, /Depth: standard \(at most two rounds;[^\n]*never the app, an emulator or a device suite/);
+  tool(['set-meta', file], '{"effort":"thorough"}');
+  assert.match(tool(['step', file, 'S2']).stdout, /Depth: thorough \(up to three rounds/);
+});
+
+test('a plan past its effort\'s step budget is held back before the user sees it', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'naqsha-budget-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'plan.js');
+  const steps = n => Array.from({ length: n }, (_, i) => ({ id: `S${i + 1}`, title: 'x', status: 'todo' }));
+  const check = (meta, n) => {
+    fs.writeFileSync(file, `window.NAQSHA = ${JSON.stringify({ meta: { title: 'X', kind: 'feature', status: 'draft', ...meta }, steps: steps(n) })};\n`);
+    return spawnSync('node', [TOOL, 'check', file], { encoding: 'utf8' }).stdout;
+  };
+  assert.doesNotMatch(check({}, 8), /budget/, 'standard holds 8');
+  assert.match(check({}, 9), /Before handing it to the user:\n- 9 steps, past the standard budget of 8: merge steps/);
+  assert.match(check({ effort: 'light' }, 5), /past the light budget of 4/);
+  assert.doesNotMatch(check({ effort: 'thorough' }, 12), /budget/);
+  assert.match(check({ effort: 'thorough' }, 13), /past the thorough budget of 12/);
+  assert.doesNotMatch(check({ kind: 'design' }, 20), /steps, past the/, 'a design\'s steps are its screens');
+  // The budget is Claude's to meet; it never becomes a reason /naqsha:approve refuses.
+  const { checkPlan } = require('../scripts/hook.js');
+  assert.ok(!checkPlan({ meta: { kind: 'feature' }, steps: steps(30) }).some(p => /budget/.test(p)));
 });

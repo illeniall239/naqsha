@@ -44,7 +44,10 @@ instead of content. A section left empty without `na` shows as unfinished.
     "multiple": false,              // true: more than one option can be picked
     "recommendation": "Under 100",  // optional, must be one of the options
     "status": "open",               // open | answered. Approval is refused while any is open.
-    "answer": null                  // { "choice": ["..."], "text": "", "note": "" }, the user's words
+    "answer": null,                 // { "choice": ["..."], "text": "", "note": "" }, the user's words
+    "followUpOf": "Q3"              // optional: the answered question (or decision) this follows up on.
+                                    // A follow-up is a new question with the next free id; an answered
+                                    // question is never reopened, and an open one never changes id
   }],
 
   "summary": {

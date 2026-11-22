@@ -118,7 +118,7 @@ function checkSubmission(b) {
     return `answers and comments must be lists of at most ${MAX_ITEMS}`;
   }
   for (const a of answers) {
-    if (!a || typeof a !== 'object' || !/^[A-Z]{1,2}\d{1,4}$/.test(a.id)) return 'Every answer needs an id like Q1 or D2';
+    if (!a || typeof a !== 'object' || typeof a.id !== 'string' || !/^[A-Z][A-Za-z0-9_-]{0,23}$/.test(a.id)) return 'Every answer needs an id like Q1 or D2';
     const choice = a.choice ?? [];
     if (!Array.isArray(choice) || choice.length > 20 || ![...choice, a.text ?? '', a.note ?? ''].every(isText)) {
       return `Answer ${a.id} has a field that isn't text or is longer than ${MAX_TEXT} characters`;

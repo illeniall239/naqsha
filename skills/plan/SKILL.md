@@ -79,13 +79,16 @@ as layered: no pass-throughs, and no seams with only one side.
 
   | | light | standard (default) | thorough |
   |---|---|---|---|
-  | For | a small, contained feature | most features | a new system, or high stakes |
+  | For | a small, contained feature | most features: the balance of quality and time | a new system, or high stakes, where time matters less |
   | Research | only what the repo and user can't answer; at most 2 subagents | each significant choice; at most 3 subagents | wide, every choice; at most 5 subagents |
   | Prior art | 2 or 3 implementations | 3 to 5 | as many as hold up |
   | Question rounds | one, where possible | as many as needed | as many as needed |
   | Independent review | steps that build a threat mitigation | those, plus data or API changes, concurrency or caching, and hot paths | every step |
+  | Review depth | at most 2 rounds; reruns the step's own checks | at most 2 rounds; reruns the step's own checks | up to 3 rounds; reruns everything, the whole suite each round |
+  | Device and browser suites | the step's own tests, one target; all every third step and at the finish | the same as light | the whole suite on every target, every step |
   | Running the app | baseline and finish | after each user-facing step | after each user-facing step |
   | Crew mode | not offered | offered | offered |
+  | Steps in one plan | at most 4 | at most 8 | at most 12 |
 
 - The hook's message above names the plans folder, written `<plans>` below. It is `docs/plans`
   unless the project sets another or `docs/` is published as a website; if the message says
@@ -210,8 +213,12 @@ user knows and the repo can't tell you:
 - Which qualities matter most. Rank them together; the top few drive the architecture.
 
 Record each answer on its question (`answer`, `status: "answered"`) and carry it into the
-sections it affects (`source: "user"`). When an answer opens a new question, ask it in the
-next round. Don't fill a gap with a guess.
+sections it affects (`source: "user"`). A note alone is an answer too: they wrote it
+instead of picking an option. When an answer opens a new question, ask it in the next
+round as a new question with the next free id and `followUpOf` naming the one it follows,
+so the page shows it beside their earlier answer. Never set an answered question back to
+open, and never change an open question's id: the page would show it as never answered,
+and drop what the user already wrote for it. Don't fill a gap with a guess.
 
 ### Divide it before you design it
 
@@ -220,8 +227,8 @@ Don't plan everything at once. Once the first round shows the shape of the reque
 - **Break it into parts:** the separate things it has to do (capabilities, not layers),
   each one you could explain and test on its own. Name the riskiest unknown in each part;
   research and decide those first, because the rest often depends on them.
-- **Is it more than one plan?** If it's several products, or more than about 12 steps of
-  work, propose milestones: this plan covers the first, the thinnest version a user can
+- **Is it more than one plan?** If it's several products, or more steps than the effort's
+  budget (light 4, standard 8, thorough 12; see the table above), propose milestones: this plan covers the first, the thinnest version a user can
   actually use from start to end, and each later milestone gets a line in `later` with what
   it adds and why it waits. Ask the user to confirm the split. Each later milestone is its
   own `/naqsha:plan` afterwards, starting from what this one built and learned. A smaller
@@ -372,18 +379,26 @@ number without a source. Then fill the remaining sections of `plan.js`:
   already has; where it has none, choosing the tools is a decision for the user, and
   setting them up is a step.
 - **steps**, in build order:
-  - **Order.** For a new app, setup comes first, as several steps, each with its own
-    `doneWhen` so a toolchain problem in one doesn't drag the rest into a long session: the
-    build and its tests; linting, type checking and the security checks; CI and secrets
-    handling; a one-command setup and a README a fresh clone can follow. Then a walking
-    skeleton: the thinnest path from one end to the other (screen, logic, storage) for the
+  - **Order.** For a new app, setup comes first, as one step whose `doneWhen` checks each
+    piece in turn: the build and its tests; linting, type checking and the security checks;
+    CI and secrets handling; a one-command setup and a README a fresh clone can follow.
+    Split it only where a piece is a project of its own (a second platform, a backend
+    beside an app). Then a walking skeleton: the thinnest path from one end to the other (screen, logic, storage) for the
     main flow, working and tested. Then vertical slices: each step adds one behavior
     through every layer it needs, never one whole layer at a time, so every step can be
     run like a user would and a wrong assumption shows up early.
-  - **Size.** One behavior or one area, a diff a person can read in one sitting. A step
-    that needs "and" to describe, or spans several modules' worth of new behavior, is two
-    steps. Refactoring and behavior changes are separate steps. Each leaves the project
+  - **Size.** One capability a user (or operator) would name: everything it needs, through
+    every layer, with its tests, in a diff a reviewer can read in one sitting (a few
+    hundred changed lines, not thousands). Every step pays a fixed cost whatever its size
+    (a fresh worker, the checks, a review, landing, a walk of the app), so steps smaller
+    than that cost more than they save. Related behaviors of one capability (its edge
+    cases, its error states, its settings) belong in the same step. A refactor the next
+    capability needs is that step's first commit, not a step of its own; a refactor on its
+    own is a step only when nothing in the plan needs it. Each step leaves the project
     building with its tests passing, so the build can stop after any step.
+  - **Count.** Stay within the effort's step budget. Over it, merge steps that serve one
+    capability, then move whole capabilities to a later milestone (`later`); never fit the
+    budget by dropping tests, security work or acceptance criteria.
   - **Contents.** The `files` it touches, including the docs it changes; its `tests`, the
     failing tests it starts from in order (acceptance or attack tests first, then the
     behaviors; a bug fix starts with its regression test, a refactor of untested code with
@@ -429,6 +444,8 @@ Reread the whole plan as a skeptical staff engineer who has to sign off on it:
 - Claims without a source, versions not checked this session.
 - Design choices that ignore or contradict the prior art without saying why.
 - Steps without a runnable `doneWhen`, or too big to review in one sitting.
+- More steps than the effort's budget, a step smaller than one capability, setup split
+  into several steps, or a refactor standing alone that the next step needs.
 - Work only the user can do that isn't in `needsYou`.
 - Data flows that cross a trust boundary with no threat listed, a threat whose mitigation
   no step builds, or a plan that leaves a rule in `secure-coding.md` to chance.

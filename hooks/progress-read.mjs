@@ -317,3 +317,65 @@ export function tokens(n) {
   if (n >= 1e3) return `${Math.round(n / 1e3)}k`;
   return String(Math.round(n));
 }
+
+// ---- a build step's time, measured as it runs ----------------------------
+
+// The step and the role of one of naqsha's agents, from its description:
+// "Orion · build S5" -> { step: "S5", role: "build" }, "Iris · review S4 (part 2)"
+// -> review. The finish reviewer and agents of no step are null.
+export function agentStep(description) {
+  const d = String(description || '');
+  if (!/ · /.test(d)) return null;
+  const m = /\b(S\d+[a-z]?)\b/.exec(d);
+  if (!m) return null;
+  // The word after the name says the role: "review S4" reviews, "build S9
+  // (review fixes)" builds.
+  const rest = d.slice(d.indexOf(' · ') + 3).trim();
+  return { step: m[1], role: /^review\b/i.test(rest) ? 'review' : 'build' };
+}
+
+// A command that drives a device, an emulator or a browser: the slow checks.
+const DEVICE = /\badb\b|\bemulator\b|connected\w*AndroidTest|connectedCheck|\bam instrument\b|\bmaestro\b|\bplaywright\b|\bcypress\b|\bsimctl\b|\bdetox\b|\buiautomator\b|\bscreencap\b|\bxcodebuild\b[^\n]*\btest\b/;
+export function isDevice(command) {
+  return DEVICE.test(String(command || ''));
+}
+
+// Active time of one step, split by what was running: kinds is a list of
+// build, review, device, claude. Active counts once however many ran at once.
+export function meterAdd(meter, kinds, ms) {
+  const m = { active: 0, build: 0, review: 0, device: 0, claude: 0, ...(meter || {}) };
+  if (!kinds.length || !(ms > 0)) return m;
+  m.active += ms;
+  for (const k of new Set(kinds)) if (k in m) m[k] += ms;
+  return m;
+}
+
+// "52m" under an hour, "2h 05m" past it.
+export function minutes(ms) {
+  const m = Math.floor((ms || 0) / 60000);
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+}
+
+// "52m active · build 31m · review 14m · device 7m · Claude 5m", parts at zero left out.
+export function meterText(m) {
+  if (!m) return '0m active';
+  const parts = [['build', 'build'], ['review', 'review'], ['device', 'device'], ['claude', 'Claude']]
+    .filter(([k]) => m[k] >= 60000).map(([k, name]) => `${name} ${minutes(m[k])}`);
+  return [`${minutes(m.active)} active`, ...parts].join(' · ');
+}
+
+// The step limit's level reached: 0 under it, 1 past it once, 2 past twice its
+// length, and so on. A limit of 0 is off.
+export function limitLevel(activeMs, limitMinutes) {
+  const lim = Number(limitMinutes) * 60000;
+  if (!(lim > 0)) return 0;
+  return Math.floor((activeMs || 0) / lim);
+}
+
+// What the user picked when a step passed its limit, as Claude is told it.
+export function limitAnswer(choice, step, title, meter, limitMinutes) {
+  const head = `naqsha: ${step} (${title}) has run ${meterText(meter)}, past the ${minutes(limitMinutes * 60000)} step limit. The user pressed: `;
+  if (choice === 'keep') return `${head}keep going. Carry on as you were; the limit asks again after another ${minutes(limitMinutes * 60000)}.`;
+  if (choice === 'review') return `${head}end this step's review after the round in progress. Fix what that round finds that blocks (security and correctness stay blocking), list everything else in the step's notes as left open, and land the step without another round. Tell the user in one line.`;
+  return `${head}move the rest of the step to a later step. Have the worker commit what passes now, then add a new step after it with what's left (its detail, files and tests), record that in the plan's changelog as the user's decision, land what's done, and carry on. Tell the user in one line what moved.`;
+}

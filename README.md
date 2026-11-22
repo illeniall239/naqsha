@@ -77,6 +77,21 @@ letting Claude code straight away. Each plan's page shows what it cost, where th
 went and what looked wasted, and the build tunes itself from that without lowering the
 bar. It works best on Opus.
 
+The effort you pick at the start sets how long the build takes. It caps the steps in one
+plan (light 4, standard 8, thorough 12); a bigger request is split into milestones, each
+its own plan, the first one usable end to end. **Standard** is the balance: it reviews the risky steps, at most twice, and runs slow device and browser
+suites in full every few steps rather than every step. **Thorough** reviews every step
+and reruns everything each time. At every effort the security rules, test-first and the
+finish review are the same. A build runs through by default, stopping only for what's
+yours to decide, and starts the next step while the last one is in review.
+
+While it builds, the progress row above the prompt shows each step's active time, split
+into building, review, device checks and Claude's own work, as measured, never
+estimated. If a step passes the step limit (2 hours of active work; set
+`"stepLimitMinutes"` in `.claude/naqsha.json`, 0 for off), the row asks you what to do,
+with buttons: keep going, end the review after this round, or move the rest to a later
+step.
+
 ## What it does in your project
 
 - **Plans** go in `docs/plans/`, or `plans/` if `docs/` is published as a website. Set

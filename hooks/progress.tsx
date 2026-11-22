@@ -18,6 +18,10 @@
 // - Compaction, while it runs.
 // - The context window, and any usage limit past half used, while Claude works.
 // - naqsha: the build's step, or the plan's answered questions and decisions.
+//   Each step in progress shows its active time, split into building, review,
+//   device checks and Claude's own work, measured from the turns and commands
+//   that ran for it (never a guess). Past the step limit, the row asks the user
+//   what to do, with buttons, and passes the answer to Claude.
 //
 // Everything here only watches: every hook passes its event on unchanged, and
 // one that fails hands the event on as it was (its .catch).
@@ -26,10 +30,10 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { NaqshaBackgroundJob, NaqshaExtras, NaqshaProgressRow, NaqshaTask } from '../types'
 import {
-  buildStep, clock, endedTasks, figure, fill, lastLine, monitorEvents, outputPathOf, paceOf, parsePlan,
-  planProgress, readProgress, sampleOf, shorten, taskFigure, tokens,
+  agentStep, buildStep, clock, endedTasks, figure, fill, isDevice, lastLine, limitAnswer, limitLevel, meterAdd, meterText,
+  minutes, monitorEvents, outputPathOf, paceOf, parsePlan, planProgress, readProgress, sampleOf, shorten, taskFigure, tokens,
 } from './progress-read.mjs'
-import type { Progress, Sample } from './progress-read.mjs'
+import type { Meter, Progress, Sample } from './progress-read.mjs'
 
 const rows = atom({ plugin: 'naqsha', key: 'progress' } as const, [] as NaqshaProgressRow[])
 const background = atom({ plugin: 'naqsha', key: 'background' } as const, [] as NaqshaBackgroundJob[])
@@ -42,9 +46,10 @@ type Job = NaqshaBackgroundJob & {
   size?: number;
   progress?: Progress | null;
   first?: Sample;
+  command?: string;
 };
 
-type Agent = { firstSeen: number; label: string; doing: string; tools: number };
+type Agent = { firstSeen: number; label: string; desc: string; doing: string; tools: number };
 
 const SHOW_AFTER_MS = 2000;
 const MAX_READ = 4 * 1024 * 1024;
@@ -78,10 +83,31 @@ let stateFile: { at: number; state: { phase?: string; plan?: string; plansDir?: 
 let planFile: { file: string; at: number; text: string } | null = null;
 let planScan = 0;
 
+// The build's steps, timed: which loops have a turn running ('main' or an
+// agent's id), questions waiting on the user, each step's meter by
+// `<plan slug>:<step>` (kept in the plugin's store, so a build that runs over
+// days and sessions keeps counting), and the step limit from .claude/naqsha.json.
+const working = new Set<string>();
+let asking = 0;
+let meters: Record<string, Meter> = {};
+let limitAsked: Record<string, number> = {};
+let metersLoaded = false;
+let meterAt = 0;
+let metersSavedAt = 0;
+let lastDoing = new Map<string, string>();
+let justDone: { step: string; title: string; meter: Meter; at: number } | null = null;
+let limitFile: { at: number; minutes: number } | null = null;
+const toasted = new Set<string>();
+const DEFAULT_STEP_LIMIT = 120;
+const STEP_DONE_SHOWN_MS = 90_000;
+
 export const register: Register = on => {
   on('tool.call', async ($, e, next) => {
     let job: Job | null = null;
     const loop = e.agentId || 'main';
+    // A question waits on the person: not time the step is being worked on.
+    const question = e.tool === 'AskUserQuestion' && !e.agentId;
+    if (question) asking++;
     try {
       if (e.agentId) {
         const t = agentTools.get(e.agentId) || { doing: '', count: 0 };
@@ -105,13 +131,19 @@ export const register: Register = on => {
           isBackground: e.tool === 'Bash' && Boolean(e.run_in_background),
           toolUseId: e.tool_use_id,
         };
+        if (e.tool === 'Bash') job.command = String(e.command || '');
         if (e.tool === 'Bash' && !e.run_in_background) job.timeoutMs = Number(e.timeout) || BASH_LIMIT_MS;
         if (!isBash) job.isBackground = false;
         jobs.set(job.key, job);
       }
     } catch { job = null; }
 
-    const r = await next(e);
+    let r;
+    try {
+      r = await next(e);
+    } finally {
+      if (question) asking--;
+    }
 
     try {
       const denied = 'deny' in r && Boolean(r.deny);
@@ -230,6 +262,20 @@ export const register: Register = on => {
     }
   }).catch(($, e, next) => next(e));
 
+  // A turn running is time worked: the main loop's, or one agent's run.
+  on('turn.start', async ($, e, next) => {
+    working.add(e.agentId || 'main');
+    return next(e);
+  }).catch(($, e, next) => next(e));
+
+  on('turn.complete', async ($, e, next) => {
+    try {
+      return await next(e);
+    } finally {
+      working.delete(e.agentId || 'main');
+    }
+  }).catch(($, e, next) => next(e));
+
   on('session.start', async ($, e, next) => {
     const r = await next(e);
     try { agentLimit = (await $.agent.limits()).concurrent; } catch { agentLimit = 0; }
@@ -254,7 +300,7 @@ export const register: Register = on => {
     if (e.props.hasSurvey) return next(e);
     const all = (await read($, rows)).filter(row => !row.whileWorking || e.props.isWorking);
     if (!all.length) return next(e);
-    const { Box, Progress, Text } = $.ui.resolve(e);
+    const { Box, Button, Progress, Text } = $.ui.resolve(e);
     // Each bar takes two rows on the terminal (its words, then the bar), and
     // the summary one.
     const room = Math.max(1, Math.min(12, Math.floor((e.props.maxRows - 2) / 2)));
@@ -262,9 +308,19 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         <Text dimColor>{summary(all)}</Text>
-        {shown.map(row => (
+        {shown.map(row => (row.kind === 'step-limit' ? (
+          <Box flexDirection="column">
+            <Text bold>{row.label}</Text>
+            <Text dimColor>{row.valueText}</Text>
+            <Box flexDirection="row" gap={1}>
+              <Button key={`limit-keep-${row.step}`} label="keep going" hotkey="1" onPress={() => { void answerLimit($, row, 'keep'); }} />
+              <Button key={`limit-review-${row.step}`} label="end the review after this round" hotkey="2" onPress={() => { void answerLimit($, row, 'review'); }} />
+              <Button key={`limit-split-${row.step}`} label="move the rest to a later step" hotkey="3" onPress={() => { void answerLimit($, row, 'split'); }} />
+            </Box>
+          </Box>
+        ) : (
           <Progress label={row.label} value={row.value} max={row.max} valueText={row.valueText} />
-        ))}
+        )))}
         {all.length > shown.length ? <Text dimColor>and {all.length - shown.length} more</Text> : null}
       </Box>
     );
@@ -539,7 +595,7 @@ async function findAgents($: Engine, now: number) {
     const known = agents.get(a.id);
     const t = agentTools.get(a.id);
     const label = shorten(`${a.name || a.type}: ${a.description}`, 56);
-    agents.set(a.id, { firstSeen: known ? known.firstSeen : now, label, doing: t?.doing || '', tools: t?.count || 0 });
+    agents.set(a.id, { firstSeen: known ? known.firstSeen : now, label, desc: a.description, doing: t?.doing || '', tools: t?.count || 0 });
   }
   for (const id of [...agents.keys()]) {
     if (!running.has(id)) {
@@ -610,7 +666,9 @@ async function naqshaRows($: Engine, now: number, next: NaqshaProgressRow[]) {
     const state = stateFile.state;
     if (!state) return;
     if (state.phase === 'approved' && typeof state.plan === 'string') {
-      const b = buildStep(parsePlan(await planText($, `${root}/${state.plan}/plan.js`)));
+      const plan = parsePlan(await planText($, `${root}/${state.plan}/plan.js`));
+      const b = buildStep(plan);
+      if (b) await stepRows($, now, root, plan as Parameters<typeof stepRows>[3], next);
       if (b) {
         next.push({
           key: 'build', kind: 'build', whileWorking: true, label: `Building ${b.title}`,
@@ -647,6 +705,113 @@ async function naqshaRows($: Engine, now: number, next: NaqshaProgressRow[]) {
       }
     }
   } catch { /* no naqsha here */ }
+}
+
+// Each step in progress: its active time so far, split by what ran for it,
+// with a bar to the step limit; past the limit, the question; a step just
+// done, its total for a while.
+async function stepRows($: Engine, now: number, root: string, plan: { meta: Record<string, unknown>; steps: { id: string; title?: string; status?: string }[] }, next: NaqshaProgressRow[]) {
+  if (!metersLoaded) {
+    metersLoaded = true;
+    try { const m = await $.store.get('meters'); if (m && typeof m === 'object') meters = m as Record<string, Meter>; } catch { /* a fresh start */ }
+    try { const a = await $.store.get('limitAsked'); if (a && typeof a === 'object') limitAsked = a as Record<string, number>; } catch { /* same */ }
+  }
+  const slug = String(plan.meta.slug || plan.meta.title || 'plan');
+  const doing = plan.steps.filter(s => s && s.status === 'doing');
+  const isDoing = new Set(doing.map(s => s.id));
+  const solo = plan.meta.buildMode !== 'crew';
+  const delta = meterAt ? Math.min(Math.max(0, now - meterAt), 5000) : 0;
+  meterAt = now;
+
+  const kinds = new Map<string, string[]>();
+  const put = (id: string, k: string) => { if (isDoing.has(id)) kinds.set(id, [...(kinds.get(id) || []), k]); };
+  for (const loop of working) {
+    if (loop === 'main') {
+      if (!asking) for (const s of doing) put(s.id, solo ? 'build' : 'claude');
+      continue;
+    }
+    const r = agentStep(agents.get(loop)?.desc);
+    if (r) put(r.step, r.role);
+  }
+  for (const j of jobs.values()) {
+    if (j.tool !== 'Bash' || !isDevice(j.command)) continue;
+    const r = j.agentId ? agentStep(agents.get(j.agentId)?.desc) : null;
+    if (r) put(r.step, 'device');
+    else if (!j.agentId) for (const s of doing) put(s.id, 'device');
+  }
+  for (const [id, ks] of kinds) meters[`${slug}:${id}`] = meterAdd(meters[`${slug}:${id}`], ks, delta);
+
+  // A step that was in progress and is now done: its total, shown a while.
+  for (const [id, title] of lastDoing) {
+    const s = plan.steps.find(x => x.id === id);
+    if (s && s.status === 'done' && meters[`${slug}:${id}`]) justDone = { step: id, title, meter: meters[`${slug}:${id}`]!, at: now };
+  }
+  lastDoing = new Map(doing.map(s => [s.id, String(s.title || '')]));
+
+  if (now - metersSavedAt > 15000) {
+    metersSavedAt = now;
+    const keys = Object.keys(meters);
+    if (keys.length > 300) for (const k of keys.slice(0, keys.length - 300)) delete meters[k];
+    try { await $.store.set('meters', meters); } catch { /* kept in memory */ }
+  }
+
+  const limit = await stepLimit($, root);
+  for (const s of doing) {
+    const key = `${slug}:${s.id}`;
+    const m = meters[key] || meterAdd(null, [], 0);
+    const level = limitLevel(m.active, limit);
+    const title = shorten(String(s.title || ''), 44);
+    next.push({
+      key: `step-${s.id}`, kind: 'step', label: `${s.id} ${title}`,
+      ...(limit > 0 ? { value: m.active, max: limit * 60000 * (level + 1) } : {}),
+      valueText: [meterText(m), limit > 0 ? `limit ${minutes(limit * 60000 * (level + 1))}` : ''].filter(Boolean).join(' · '),
+    });
+    if (level >= 1 && (limitAsked[key] || 0) < level) {
+      next.push({
+        key: `ask-${s.id}`, kind: 'step-limit', step: s.id, slug, title,
+        label: `${s.id} has run past the ${minutes(limit * 60000 * level)} step limit. What now? (ctrl+x tab, then 1, 2 or 3)`,
+        valueText: `${meterText(m)} · nothing waits for your answer`,
+      });
+      if (!toasted.has(`${key}:${level}`)) {
+        toasted.add(`${key}:${level}`);
+        try { $.ui.toast(`naqsha: ${s.id} has run past its step limit; the row above the prompt asks what to do`); } catch { /* the row still asks */ }
+      }
+    }
+  }
+  if (justDone && now - justDone.at < STEP_DONE_SHOWN_MS) {
+    next.push({ key: 'step-done', kind: 'step-done', label: `${justDone.step} done: ${shorten(justDone.title, 44)}`, valueText: meterText(justDone.meter) });
+  } else justDone = null;
+}
+
+// The step limit in minutes: "stepLimitMinutes" in .claude/naqsha.json, 120
+// when unset, 0 for off. Read again only when the file changes.
+async function stepLimit($: Engine, root: string): Promise<number> {
+  const file = `${root}/.claude/naqsha.json`;
+  let at = -1;
+  try { at = (await $.fs.stat(file)).mtimeMs; } catch { at = -1; }
+  if (!limitFile || limitFile.at !== at) {
+    let minutesSet = DEFAULT_STEP_LIMIT;
+    if (at >= 0) {
+      try {
+        const v = JSON.parse(String(await $.fs.read(file))).stepLimitMinutes;
+        if (typeof v === 'number' && v >= 0) minutesSet = v;
+      } catch { /* the default */ }
+    }
+    limitFile = { at, minutes: minutesSet };
+  }
+  return limitFile.minutes;
+}
+
+// The user's answer to the step limit, handed to Claude as a turn of its own.
+async function answerLimit($: Engine, row: NaqshaProgressRow, choice: 'keep' | 'review' | 'split') {
+  if (!row.step || !row.slug) return;
+  const key = `${row.slug}:${row.step}`;
+  const m = meters[key] || meterAdd(null, [], 0);
+  const limit = limitFile ? limitFile.minutes : DEFAULT_STEP_LIMIT;
+  limitAsked[key] = Math.max(1, limitLevel(m.active, limit));
+  try { await $.store.set('limitAsked', limitAsked); } catch { /* kept in memory */ }
+  await update($, rows, list => list.filter(r => r.key !== row.key));
+  await $.prompt.submit({ text: limitAnswer(choice, row.step, row.title || '', m, limit) });
 }
 
 // A plan file's text, read again only when it changes.

@@ -177,3 +177,42 @@ test('counts a plan\'s answers, a task list and tokens', async () => {
   assert.equal(tokens(1_250_000), '1.3M');
   assert.equal(tokens(900), '900');
 });
+
+test('a build agent is put to its step and role, from its description', async () => {
+  const { agentStep } = await import('../hooks/progress-read.mjs');
+  assert.deepEqual(agentStep('Orion · build S5'), { step: 'S5', role: 'build' });
+  assert.deepEqual(agentStep('Iris · review S14 (part 2)'), { step: 'S14', role: 'review' });
+  assert.deepEqual(agentStep('Theia · build S9 (review fixes)'), { step: 'S9', role: 'build' }, 'fixes are building');
+  assert.deepEqual(agentStep('Vega · S20 rename, continue'), { step: 'S20', role: 'build' });
+  assert.equal(agentStep('Selene · finish review'), null, 'the finish belongs to no step');
+  assert.equal(agentStep('Explore the S3 folder'), null, 'not one of naqsha\'s agents');
+});
+
+test('device, emulator and browser commands are told apart from the rest', async () => {
+  const { isDevice } = await import('../hooks/progress-read.mjs');
+  for (const c of ['./gradlew connectedDebugAndroidTest', 'adb -s emulator-5554 install app.apk', 'maestro test flows/', 'npx playwright test', 'xcrun simctl boot X'])
+    assert.ok(isDevice(c), c);
+  for (const c of ['./gradlew test', 'npm test', 'git status', 'grep -r adbc src']) assert.ok(!isDevice(c), c);
+});
+
+test("a step's meter adds active time once, and each kind on its own", async () => {
+  const { meterAdd, meterText, limitLevel, minutes } = await import('../hooks/progress-read.mjs');
+  let m = meterAdd(null, ['build', 'device'], 30 * 60000);
+  m = meterAdd(m, ['review'], 14 * 60000);
+  m = meterAdd(m, [], 99 * 60000);
+  assert.equal(m.active, 44 * 60000, 'build and device at once count once');
+  assert.equal(meterText(m), '44m active · build 30m · review 14m · device 30m');
+  assert.equal(minutes(125 * 60000), '2h 05m');
+  assert.equal(limitLevel(119 * 60000, 120), 0);
+  assert.equal(limitLevel(125 * 60000, 120), 1);
+  assert.equal(limitLevel(250 * 60000, 120), 2, 'keep going asks again a limit later');
+  assert.equal(limitLevel(999 * 60000, 0), 0, 'a limit of 0 is off');
+});
+
+test('the answer Claude gets names the step, the time and what to do', async () => {
+  const { limitAnswer, meterAdd } = await import('../hooks/progress-read.mjs');
+  const m = meterAdd(null, ['build'], 125 * 60000);
+  assert.match(limitAnswer('keep', 'S14', 'On-phone reading', m, 120), /^naqsha: S14 \(On-phone reading\) has run 2h 05m active · build 2h 05m, past the 2h 00m step limit\. The user pressed: keep going/);
+  assert.match(limitAnswer('review', 'S14', 'x', m, 120), /end this step's review after the round in progress.*security and correctness stay blocking/);
+  assert.match(limitAnswer('split', 'S14', 'x', m, 120), /move the rest of the step to a later step.*changelog as the user's decision/);
+});

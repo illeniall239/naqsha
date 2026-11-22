@@ -3,6 +3,48 @@
 Each release is one commit, `naqsha X.Y.Z: ...`, with the version in
 `.claude-plugin/plugin.json`. Update with `claude plugin update naqsha@naqsha`.
 
+## 0.20.0 (2026-11-22)
+
+Builds take less time, measured on a real 20-step build where half the agents' time was
+waiting. Standard effort is now the balance of quality and time; thorough is unchanged.
+
+- **Fewer, fuller steps.** Plans had 13 to 22 steps, and every step pays the same fixed
+  cost (a worker, the checks, a review, landing, a walk of the app). A plan now stays
+  within its effort's budget (light 4, standard 8, thorough 12 steps), and past it is
+  split into milestones, each its own plan. A step is one capability with everything it
+  needs, setup is one step, and a refactor the next step needs is that step's first
+  commit. `plan-tool.js check` holds a plan over budget before you see it; `/naqsha:approve`
+  never refuses for it.
+- **Runs through by default.** The build stops only for a decision that's yours, a
+  deviation or a failure it can't fix. How you chose to build in a project (run through or
+  pause, solo or crew) is remembered in `.claude/naqsha.json`, and the next plan uses it
+  without asking again.
+- **The next step starts while the last is in review.** `plan-tool.js ready <plan>
+  S#` lists what can build now beside the steps in review, never a step that needs them
+  or shares their files.
+- **Reviews at standard:** at most two rounds; the reviewer reruns the step's own checks
+  (the whole suite only without a passing run at that commit) and never the app or an
+  emulator; a re-check reads only the fix. Thorough keeps three rounds and full reruns.
+- **Slow suites at standard:** device, emulator and browser end-to-end suites run the
+  step's own tests on one target every step, and in full on every target every third step
+  and at the finish. Emulators stay running between steps.
+- **Fewer round trips:** independent reads and commands go out together as parallel calls.
+- **Each step's time, live in the terminal.** The progress row shows every step in
+  progress with its active time so far, split into building, review, device checks and
+  Claude's own work, measured from the turns and commands that ran for it (time spent
+  answering a question isn't counted). No estimates: they were wrong for most steps.
+  When a step finishes, its total shows for a while.
+- **A step limit you set, asked in the terminal.** Past 2 hours of active work (or
+  `"stepLimitMinutes"` in `.claude/naqsha.json`; 0 is off), the row asks what to do, with
+  buttons (ctrl+x tab, then 1, 2 or 3): keep going, end the review after this round, or
+  move the rest to a later step. The press goes to Claude; nothing waits for it.
+- **The page's answer count is right.** An answer written only in the notes box wasn't
+  counted ("19 of 20 answered") and was never sent; now it counts and goes to Claude. A
+  question Claude reopened after you answered it showed as unanswered, with your answer
+  gone: follow-ups are now new questions that name the one they follow (`followUpOf`), and
+  the page shows them beside your earlier answer. An id like `Q12b` no longer makes the
+  page server refuse the whole send.
+
 ## 0.19.1 (2026-11-19)
 
 - **No repeated progress bars.** With two copies of naqsha loaded at once (the installed

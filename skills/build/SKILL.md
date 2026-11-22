@@ -122,6 +122,27 @@ The build is long, and a full context makes every later step worse. So:
 - **Notes hold excerpts:** the failing assertion line, the summary line, the finding.
   Never a full log; `plan.js` is read by the page and by every later step.
 
+## Keeping it quick
+
+Every action is a round trip through the model, and a build takes thousands of them, so
+the count of actions is most of the build's time. Fewer, fuller actions, the same checks:
+
+- **Batch what doesn't depend on each other.** Independent reads, searches and read-only
+  commands go in one message as parallel tool calls, not one per turn: the files a step
+  touches, their tests, and the callers to check, together.
+- **Read once.** Don't re-read a file you just wrote or a result you already have; the
+  edit or the command's output is in your context.
+- **One command, not five.** Chain related read-only commands (`git status && git log -3
+  && git diff --stat`) and record a step's notes, status and cost in as few plan-tool
+  calls as the tool allows.
+- **Slow checks run in the background** (above) while you write the next test or the
+  notes, never as a wait.
+- **Slow suites at standard effort.** A suite that needs a device, an emulator or a
+  browser (instrumented tests, end-to-end suites) runs for the step's own tests on one
+  target every step; the whole slow suite on every target runs every third step that
+  touches it, and at the finish. At `thorough` it runs whole every step. Fast unit and
+  integration suites always run whole, as `tdd.md` says.
+
 ## Start
 
 - Run `T status`. Set `meta.status` to `building` with `T set-meta` if it is `approved`.
@@ -129,11 +150,15 @@ The build is long, and a full context makes every later step worse. So:
   `cp "${CLAUDE_PLUGIN_ROOT}/assets/plan.html" <plan>/index.html`.
 - The next step is the first that isn't `done`. A step left `doing` was interrupted: check
   what exists before redoing it.
+- If `T status` says how the last build in this project ran, use the same choices (set
+  them with `T set-meta`, as it shows) and say so in one line; ask only what it doesn't
+  cover. The user already chose; don't ask again for every plan.
 - If `meta.buildReview` isn't set, ask the user with AskUserQuestion how they want to
   review the build, and record the answer with `T set-meta`:
-  - **Pause after each step (Recommended):** you show the step's summary and diff stat,
-    and wait for their go-ahead.
-  - **Run through:** keep going, and stop only for deviations or failures.
+  - **Run through (Recommended):** keep going, and stop only for a decision that's theirs,
+    a deviation or a failure you can't fix. Each step is still reported as it lands.
+  - **Pause after each step:** you show the step's summary and diff stat, and wait for
+    their go-ahead. The build stands still while they're away.
 - If `meta.buildMode` isn't set, ask how the steps should be built, and record it with
   `T set-meta`:
   - **Solo:** you build every step in this session. Fine for a short plan.
@@ -165,7 +190,30 @@ The build is long, and a full context makes every later step worse. So:
   done. Tell the user in a few lines what was already failing. Real projects often start
   with red tests or lint warnings; from here on each step is held to adding nothing to
   them, not to fixing them.
-- Tell the user in one line which step you're on and how many remain.
+- Tell the user in one line which step you're on and how many remain, and that the
+  progress row above the prompt shows each step's active time as it runs (building,
+  review, device checks, your own work) and asks them what to do if one passes the step
+  limit: 2 hours of active work unless `"stepLimitMinutes"` in `.claude/naqsha.json` says
+  otherwise (0 turns it off). If they want another limit, set it there.
+
+## When a step passes its limit
+
+The progress row asks the user, with three buttons, and their press reaches you as a
+message starting "naqsha: S# (...) has run ..., past the ... step limit. The user
+pressed:". It's their decision, made with the measured time in front of them, so do what
+it says before anything else, and tell them in one line what you did:
+
+- **keep going:** carry on as you were. The row asks again a limit later.
+- **end the review after this round:** let the round in progress finish. Fix what it finds
+  that blocks; security and correctness findings stay blocking whatever was pressed. List
+  everything else in the step's notes as left open, then land the step without another
+  round.
+- **move the rest to a later step:** have the worker commit what passes and report. Add a
+  new step right after this one with what's left (its detail, files and tests), with a
+  changelog entry `by: "user"`, land what's done, and carry on. Nothing the plan's
+  security section or acceptance criteria need is dropped; it moves.
+
+Nothing waits for the answer: if the user doesn't press, the build goes on.
 
 ## Each step
 

@@ -47,7 +47,10 @@ quietly.
    user hears "Orion is building S5". Give it the worker brief below with the brackets
    filled in. Run them in the background when there's more
    than one. Write a checkpoint naming the workers you're waiting on, then end your turn;
-   you're woken when one reports.
+   you're woken when one reports, or by the user's answer to the step limit (the build
+   skill's "When a step passes its limit"). Keep each agent's description exactly
+   "<Name> · build S#" or "<Name> · review S#" (a fix or a resume is still "build S#"):
+   the progress row times each step by it.
 4. When a worker reports:
    - **done:** if the step's working set says it needs an independent review, run it
      (`independent-review.md`) on the branch: the change under review is
@@ -55,6 +58,10 @@ quietly.
      (SendMessage) to fix test-first and commit, and repeat until the review passes. If it
      doesn't need one, read the worker's report and diff yourself against the step before
      landing; the checks after landing still apply.
+     While a review runs, the next step needn't wait for it: `T ready <plan>/plan.js S#`
+     (the steps in review, comma-separated) lists what can start now, never a step that
+     needs the one in review or shares its files. Start those workers as in 2 and 3, and
+     land each step only once its own review has passed.
    - **deviation:** the step can't be built as planned. Bring it to the user as the build
      skill describes, record the decision, and tell the worker what to do.
    - **blocked:** it needs something only the user can give. Ask, then pass it on.
@@ -77,7 +84,10 @@ quietly.
 
    Either way, if the step changed anything users see, walk it in the running app
    (`run-like-a-user.md`). You do this, one step at a time, never the workers: one app,
-   one database, no collisions.
+   one database, no collisions. Keep the app, emulators and devices running between steps
+   rather than starting them again each time, and run slow suites (device, emulator,
+   browser end-to-end) as the build skill's "Keeping it quick" says for the plan's effort.
+   Workers and reviewers never wait for an emulator: they don't use one.
 7. Record it. Use `T update-step` with `notesAppend` for the worker's evidence (its red-run
    lines and check results), the review's verdict, the landing commit and your own checks.
    Then set the status to `done` and run `T cost <plan>/plan.js S#`, which counts the worker and reviewer by
@@ -150,7 +160,9 @@ Follow them exactly: test-first with each red run seen and noted, the security r
 modules, and every check the step names. Don't run the app or an emulator; the coordinator
 does that after landing.
 
-Keep your context small: build, test and lint output goes to a file, and you read the
+Keep it quick: put independent reads, searches and read-only commands in one message as
+parallel tool calls, don't re-read what you just wrote, and run slow commands in the
+background while you write the next test. Keep your context small: build, test and lint output goes to a file, and you read the
 summary and the failures. Inside the test-first loop, run only the test you're working on
 and its module's tests (tdd.md shows how per runner); run the whole suite once, before you
 report done or hand off. Report the whole-suite result with the commit it ran on, since

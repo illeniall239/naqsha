@@ -207,7 +207,9 @@ function stepView(plan, id, planFile) {
   const review = reviewFor(plan, step, refs);
   const names = namesFor(steps.indexOf(step));
   section('Independent review', [review.why.length
-    ? `Required: ${review.why.join('; ')}.`
+    ? `Required: ${review.why.join('; ')}. ${review.effort === 'thorough'
+      ? 'Depth: thorough (up to three rounds; the reviewer reruns every check, the whole suite included).'
+      : 'Depth: standard (at most two rounds; the reviewer reruns the step\'s own tests and security checks, not the whole suite when the worker ran it at this commit, and never the app, an emulator or a device suite; a re-check reads only the fix).'}`
     : `Not needed for this step (effort ${review.effort}: no threat mitigation${review.effort === 'standard' ? ', data or API change, concurrency or caching, or hot path' : ''}). Your own review applies; the finish review covers it.`]);
   // Only a crew build has a worker to name; every build has reviewers.
   const crew = m.buildMode === 'crew';
@@ -327,13 +329,20 @@ function statusView(plan) {
 
 // Steps whose dependencies are done, batched so that steps running at the
 // same time never touch the same file (a conflict a merge can't settle well).
-function readyView(plan) {
+// A step whose worker is done and whose review is running (named by the
+// coordinator) keeps its files and its dependents waiting, but not a slot: the
+// next step builds while it's reviewed.
+function readyView(plan, reviewing = []) {
   const steps = list(plan.steps);
   const done = new Set(steps.filter(s => s.status === 'done').map(s => s.id));
-  const doing = steps.filter(s => s.status === 'doing');
+  const inReview = new Set(reviewing);
+  const unknown = reviewing.filter(id => !steps.some(s => s.id === id && s.status === 'doing'));
+  if (unknown.length) throw new Error(`in review must be steps in progress; ${unknown.join(', ')} ${unknown.length === 1 ? 'isn\'t' : 'aren\'t'}`);
+  const held = steps.filter(s => s.status === 'doing');
+  const doing = held.filter(s => !inReview.has(s.id));
   const ready = steps.filter(s => (s.status || 'todo') === 'todo' && list(s.dependsOn).every(d => done.has(d)));
   const limit = Number(plan.meta.crewParallel) || 1;
-  const busy = new Set(doing.flatMap(s => list(s.files)));
+  const busy = new Set(held.flatMap(s => list(s.files)));
   const batch = [];
   const wait = [];
   for (const s of ready) {
@@ -348,11 +357,11 @@ function readyView(plan) {
   const blocked = steps.filter(s => (s.status || 'todo') === 'todo' && !ready.includes(s))
     .map(s => `${s.id} (after ${list(s.dependsOn).filter(d => !done.has(d)).join(', ')})`);
   return [
-    `# Crew: ${doing.length} in progress${doing.length ? ` (${doing.map(s => s.id).join(', ')})` : ''}, parallel limit ${limit}`,
+    `# Crew: ${doing.length} building${doing.length ? ` (${doing.map(s => s.id).join(', ')})` : ''}${inReview.size ? `, ${inReview.size} in review (${[...inReview].join(', ')})` : ''}, parallel limit ${limit}`,
     `Start now: ${batch.map(s => s.id).join(', ') || 'nothing'}`,
     ...(wait.length ? [`Ready but waiting: ${wait.join(', ')}`] : []),
     ...(blocked.length ? [`Not ready: ${blocked.join(', ')}`] : []),
-    ...(!batch.length && !doing.length && !ready.length && !blocked.length ? ['All steps done.'] : []),
+    ...(!batch.length && !held.length && !ready.length && !blocked.length ? ['All steps done.'] : []),
   ].join('\n');
 }
 
@@ -421,6 +430,39 @@ function setMeta(plan, patch) {
     }
     plan.meta[k] = v;
   }
+}
+
+// How the user last chose to run a build in this project, so the next plan
+// starts the same way without asking again. Kept in .claude/naqsha.json.
+const BUILD_CHOICES = ['buildReview', 'buildMode', 'crewParallel'];
+function rememberBuild(planFile, patch) {
+  const picked = BUILD_CHOICES.filter(k => k in patch);
+  if (!picked.length) return;
+  const { projectRoot } = require('./cost.js');
+  const root = projectRoot(planFile);
+  // Only in a real project: never beside a plan in a stray folder.
+  if (!fs.existsSync(path.join(root, '.git')) && !fs.existsSync(path.join(root, '.naqsha'))) return;
+  const config = path.join(root, '.claude', 'naqsha.json');
+  let c;
+  try { c = readJsonFile(config); } catch { return; } // a broken file is the user's to fix; the plan still records it
+  c.build = { ...(c.build && typeof c.build === 'object' ? c.build : {}) };
+  for (const k of picked) c.build[k] = patch[k];
+  writeJsonFile(config, c);
+}
+function lastBuild(planFile) {
+  const { projectRoot } = require('./cost.js');
+  let c;
+  try { c = readJsonFile(path.join(projectRoot(planFile), '.claude', 'naqsha.json')); } catch { return {}; }
+  const b = c.build && typeof c.build === 'object' ? c.build : {};
+  const rules = { buildReview: ['pause', 'run'], buildMode: ['solo', 'crew'], crewParallel: [1, 2, 3, 4] };
+  return Object.fromEntries(BUILD_CHOICES.filter(k => rules[k].includes(b[k])).map(k => [k, b[k]]));
+}
+function lastBuildLine(plan, planFile) {
+  const last = lastBuild(planFile);
+  const unset = BUILD_CHOICES.filter(k => plan.meta[k] === undefined && last[k] !== undefined);
+  if (!unset.length || plan.meta.status === 'done') return '';
+  const words = { buildReview: v => (v === 'run' ? 'run through' : 'pause after each step'), buildMode: v => v, crewParallel: v => `${v} at a time` };
+  return `Last build in this project: ${unset.map(k => words[k](last[k])).join(', ')}. Use the same (set-meta with ${JSON.stringify(Object.fromEntries(unset.map(k => [k, last[k]])))}) and say so in one line, unless the user asks otherwise.`;
 }
 
 const compact = n => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
@@ -601,6 +643,18 @@ function roll(plan, n, k) {
       : 'Build these as the directions, each fused with the product and fully committed. Your own top candidate joins only as one card labeled as your pick, with its familiarity in its risk line.'].join('\n');
 }
 
+// Every step pays a fixed cost (a worker, the checks, a review, landing, a walk),
+// so a plan past its effort's budget is split into milestones before the user
+// sees it. Only Claude's own check holds it; /naqsha:approve stays the user's.
+const STEP_BUDGET = { light: 4, standard: 8, thorough: 12 };
+function budgetProblems(plan) {
+  if (plan.meta.kind === 'design') return [];
+  const effort = STEP_BUDGET[plan.meta.effort] ? plan.meta.effort : 'standard';
+  const n = list(plan.steps).length;
+  if (n <= STEP_BUDGET[effort]) return [];
+  return [`${n} steps, past the ${effort} budget of ${STEP_BUDGET[effort]}: merge steps that serve one capability (setup is one step; a refactor the next step needs is its first commit), then move whole capabilities to a later milestone in "later". Never drop tests, security work or acceptance criteria to fit`];
+}
+
 function main(argv) {
   const [cmd, file, id] = argv;
   if (!file || !['step', 'status', 'ready', 'digest', 'update-step', 'set-meta', 'checkpoint', 'baseline', 'cost', 'roll', 'check'].includes(cmd)) {
@@ -609,8 +663,8 @@ function main(argv) {
   const planFile = path.resolve(file);
   const plan = readPlan(planFile);
   if (cmd === 'step') return console.log(stepView(plan, id, planFile));
-  if (cmd === 'status') return console.log(statusView(plan));
-  if (cmd === 'ready') return console.log(readyView(plan));
+  if (cmd === 'status') return console.log([statusView(plan), lastBuildLine(plan, planFile)].filter(Boolean).join('\n'));
+  if (cmd === 'ready') return console.log(readyView(plan, id ? id.split(',').map(x => x.trim()).filter(Boolean) : []));
   if (cmd === 'digest') return console.log(digestView(plan, planFile));
   if (cmd === 'cost') {
     plan.cost = costOf(plan, planFile);
@@ -624,9 +678,13 @@ function main(argv) {
   // The approval hook's own check, so Claude finds the gaps before the user does.
   if (cmd === 'check') {
     const problems = require('./hook.js').checkPlan(plan);
-    if (!problems.length) return console.log('Ready: /naqsha:approve will accept this plan.');
+    const budget = budgetProblems(plan);
+    if (!problems.length && !budget.length) return console.log('Ready: /naqsha:approve will accept this plan.');
     process.exitCode = 1;
-    return console.log(`Not ready. /naqsha:approve would refuse it for:\n- ${problems.join('\n- ')}`);
+    return console.log([
+      ...(problems.length ? [`Not ready. /naqsha:approve would refuse it for:\n- ${problems.join('\n- ')}`] : ['Not ready to hand over.']),
+      ...(budget.length ? [`Before handing it to the user:\n- ${budget.join('\n- ')}`] : []),
+    ].join('\n'));
   }
   if (cmd === 'roll') {
     const out = roll(plan, Number(id) || 0, Number(argv[3]) || 0);
@@ -639,6 +697,7 @@ function main(argv) {
   else {
     const patch = readPatch();
     setMeta(plan, patch);
+    rememberBuild(planFile, patch);
     if (patch.autoCompact) console.log(autoCompact(planFile, patch.autoCompact === 'on'));
   }
   plan.meta.updated = new Date().toISOString().slice(0, 10);
