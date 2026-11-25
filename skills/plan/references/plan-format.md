@@ -150,6 +150,18 @@ instead of content. A section left empty without `na` shows as unfinished.
     "interfaces": [{ "name": "POST /reset", "contract": "{ email } -> 202 always (no account enumeration)", "notes": "" }]
   },
 
+  "guards": [{                       // checks that make a class of mistake fail the build (guards.md);
+                                    // or { "na": "<why nothing needs one>" }
+    "id": "G1",
+    "prevents": "UI code calling the database directly, skipping the reset module's checks",
+    "tool": "dependency-cruiser",
+    "rule": "no-ui-to-db: src/app/** may not import src/db/**",
+    "check": "npm run lint",         // the command every step already runs, which enforces it
+    "step": "S1",                    // the step that adds it
+    "from": "plan",                  // plan | "S4 review" | user | "CODEBASE.md fence"
+    "status": "planned"              // planned | added (set by plan-tool.js add-guard)
+  }],
+
   "security": {
     "assets": ["User accounts", "Reset tokens"],
     "boundaries": ["Browser -> server action", "Server -> email provider"],
@@ -218,6 +230,7 @@ instead of content. A section left empty without `na` shows as unfinished.
       "start": "npm run dev",
       "ready": "curl -fsS http://localhost:3000/api/health",
       "drive": "browser",            // browser | http | cli | job
+      "verify": "npm run verify",    // the one command that walks the app (run-like-a-user.md); the build writes and grows it
       "stop": "Ctrl-C, then docker compose down",
       "notes": "Uses the Postmark sandbox token from .env.example; never production"
     },                               // or { "na": "<why nothing runs, e.g. a library: its examples run instead>" }
@@ -245,6 +258,10 @@ instead of content. A section left empty without `na` shows as unfinished.
     "dependsOn": [],
     "status": "todo",               // todo | doing | done | blocked
     "notes": "",                    // build evidence: commands run, result lines, commit
+    "proof": [                      // added by plan-tool.js proof; shown under the step on the page
+      { "kind": "screenshot", "file": "evidence/S1/empty.png", "caption": "No reminders yet" },
+                                    // kind: screenshot | video | statechart (with "mermaid") | log (with "text")
+    ],
     "checkpoint": null              // set by plan-tool.js checkpoint while the step is in progress:
                                     // { "at", "did", "red", "next", "files", "open" }; cleared when done
   }],

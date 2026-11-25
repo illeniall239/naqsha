@@ -23,6 +23,7 @@ what that means.
 - `code-quality.md`: the rest of what separates a strong engineer's code from slop, and the
   review you run on every step.
 - `independent-review.md`: the fresh reviewer that checks every step before it's done.
+- `guards.md`: turning each class of mistake into a check that fails the build.
 - `crew.md`, only in crew mode: coordinating worker agents instead of building yourself.
 
 **When a step needs them** (the step's working set lists which, and why):
@@ -45,7 +46,7 @@ what that means.
 Read each reference once per conversation; don't re-read it for every step. If the context
 was compacted, read the always-loaded ones again before going on. When unsure whether a
 reference applies, read it: it's cheap next to a miss. In crew mode you don't build, so you
-read only `crew.md`, `independent-review.md` and `run-like-a-user.md`; each worker reads the
+read only `crew.md`, `independent-review.md`, `guards.md` and `run-like-a-user.md`; each worker reads the
 ones its step needs, in its own context.
 
 Names: every agent you start has a name, so the user can follow who is doing what. The
@@ -297,13 +298,26 @@ Nothing waits for the answer: if the user doesn't press, the build goes on.
    a failing check, and don't weaken the check to make it pass. Once every check passes,
    stop: no extra polish or tests beyond the step.
 5. Review your own diff against the checklist at the end of `code-quality.md`, and fix what
-   it finds.
+   it finds. Add the guards the plan assigns to this step (`guards.md`), each with its test
+   and inside the lint or check command.
 6. If the working set says the step needs an independent review, get it as
    `independent-review.md` describes: a fresh reviewer, its blocking findings fixed
    (test-first) or rebutted with evidence, rounds until it passes, and anything still
    disputed after three rounds brought to the user. If it doesn't, your own review in 5 is
-   the check. Either way, record which in the notes.
-7. Set the step to `done` (`T update-step`), then run `T cost <plan>/plan.js S3` (with the step's id), which measures
+   the check. Either way, record which in the notes. For each blocking finding, and each
+   correction the user made, add a guard if a check could catch that whole class
+   (`guards.md`), and record it with `T add-guard`; only what no check can catch goes in
+   `<plans>/LEARNINGS.md`.
+7. Save the proof. For a step that changes what a user sees, keep what you verified with
+   in `<plan>/evidence/<step id>/`: a screenshot of each state you walked (empty, loading,
+   error, done), a short screen recording of the main flow when it moves, and for a flow
+   with real states (a sync, a checkout, a download that resumes) a state chart. Record
+   each with `T proof <plan>/plan.js S#` (JSON on stdin: `{"kind": "screenshot", "file":
+   "evidence/S3/empty.png", "caption": "No reminders yet"}`, or `{"kind": "statechart",
+   "mermaid": "stateDiagram-v2 ...", "caption": "..."}`). The page shows them under the
+   step, so the user reviews proof, not diffs. Name screens and features as
+   `<plans>/FEATURES.md` does, and add any new feature there.
+8. Set the step to `done` (`T update-step`), then run `T cost <plan>/plan.js S3` (with the step's id), which measures
    what planning, each step and each agent cost from Claude Code's logs and puts it on the
    page, and tunes the next steps from it ("Tuned for the next steps"; never the models,
    reviews, tests or checks). Do each "Do now" line it prints. Report the step to the user
@@ -344,7 +358,7 @@ When every step is done:
 - Check each threat mitigation against the built code and its test, and each
   `testing.acceptance` criterion.
 - Start the app and walk every acceptance criterion end to end, as
-  `run-like-a-user.md` describes for the finish.
+  `run-like-a-user.md` describes for the finish, through the project's `verify` command.
 - Follow the README from a fresh clone, exactly as written, as `docs-and-setup.md`
   describes, and fix whatever doesn't work.
 - Get the finish review in `independent-review.md`: a new reviewer, over the whole change,

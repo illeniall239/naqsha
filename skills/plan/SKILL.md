@@ -212,6 +212,9 @@ user knows and the repo can't tell you:
   proposed value as the recommendation when they may not know.
 - Which qualities matter most. Rank them together; the top few drive the architecture.
 
+Use the names in `<plans>/FEATURES.md` when it exists (screens and features as users call
+them), so the user and every agent mean the same thing by "the sidebar".
+
 Record each answer on its question (`answer`, `status: "answered"`) and carry it into the
 sections it affects (`source: "user"`). A note alone is an answer too: they wrote it
 instead of picking an option. When an answer opens a new question, ask it in the next
@@ -355,6 +358,15 @@ number without a source. Then fill the remaining sections of `plan.js`:
   it `hides`, what it `uses`, and where it lives. In an existing codebase, fit the modules
   the code already has, and plan an extraction step when new code would otherwise land in
   a file that already does too much.
+- **guards**: the checks that make this architecture's likely mistakes fail the build, as
+  `${CLAUDE_PLUGIN_ROOT}/skills/build/references/guards.md` describes; read it now. The
+  modules' boundaries as import rules, the stack's easy-to-misuse APIs banned in product
+  code, strict compiler settings, a reason on every disable; in an existing codebase, the
+  fences `CODEBASE.md` recommends for the areas this plan touches. Each says what it
+  `prevents`, its `tool` and `rule`, the `check` command it runs in, and the `step` that
+  adds it (usually setup, so the first feature is already built inside them). Choosing a
+  new tool for them is a dependency, as any other. `{ "na": "<why>" }` only for a change
+  with nothing for a check to hold, such as a copy change.
 - **security**: read `${CLAUDE_SKILL_DIR}/references/security.md` and follow it. The build
   is held to `${CLAUDE_PLUGIN_ROOT}/skills/build/references/secure-coding.md`; read it too,
   so the threat model and the steps match what the build will enforce.
@@ -371,7 +383,8 @@ number without a source. Then fill the remaining sections of `plan.js`:
   and what it misses (usually the module interfaces from `architecture`); acceptance
   criteria the user can check; and
   `runIt`: how the build starts the real app and drives it like a user (data setup,
-  start, ready check, browser, HTTP, CLI or job, stop), from the repo or the user, with
+  start, ready check, browser, HTTP, CLI or job, stop, and the `verify` command the build
+  will grow, as run-like-a-user.md describes), from the repo or the user, with
   test data and test credentials only (read
   `${CLAUDE_PLUGIN_ROOT}/skills/build/references/run-like-a-user.md`); and
   `securityChecks`: the commands the build runs on every step (security tests, static
@@ -458,6 +471,7 @@ Reread the whole plan as a skeptical staff engineer who has to sign off on it:
   acceptance criterion no step's tests cover, or an `na` that a test could have covered.
 - Modules that need "and" to describe, a pass-through layer, a seam with one side, or new
   code headed for a file that already mixes responsibilities.
+- A boundary or a banned API that only prose enforces, where a guard could.
 - Anything the ladder in section 6 rejects, and anything you decided on the user's behalf.
 
 Fix what you find. Add a changelog entry. Then run the approval hook's own check:

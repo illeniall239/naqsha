@@ -3,6 +3,35 @@
 Each release is one commit, `naqsha X.Y.Z: ...`, with the version in
 `.claude-plugin/plugin.json`. Update with `claude plugin update naqsha@naqsha`.
 
+## 0.21.0 (2026-11-26)
+
+Mistakes are made impossible instead of written down, and steps are reviewed by their
+proof. After Lauren Tan's "All Code Is Slop (Except Mine)": the codebase and its checks
+come first, prose last.
+
+- **Guards.** A plan lists the checks that make its likely mistakes fail the build:
+  module boundaries as import rules, the stack's easy-to-misuse APIs banned in product
+  code, strict settings, a reason on every disable. Each says what it prevents, its tool,
+  rule and check, and the step that adds it; approval needs them (or an explained `na`).
+  The Architecture tab lists them.
+- **Every blocking finding becomes a guard where a check can catch its class.** Reviewers
+  name the guard with each finding; the build adds it with its own test and records it
+  with `plan-tool.js add-guard`. Only what no check can hold goes in LEARNINGS.md. Each
+  step's working set lists the guards it adds and the ones in place, and a guard is never
+  loosened to get a step through.
+- **The codebase review finds the patterns agents would copy** (workarounds, deprecated
+  APIs, two ways of doing one job, comments that excuse a hack) and says, for each, fix it
+  or fence it: a guard for new code, with today's instances in a baseline that only
+  shrinks. It also writes `FEATURES.md`, the app's features and screens as its users name
+  them, which plans and builds use.
+- **No rationalization comments.** A comment that excuses a workaround ("hacky",
+  "temporary", a TODO with no issue) is out; a workaround that stays is a deviation or a
+  rule exception with its reason, which review reads.
+- **Proof, not diffs.** A user-facing step saves screenshots of each state, a recording of
+  the flow and a state chart where the flow has real states, in the plan's `evidence/`
+  folder (`plan-tool.js proof`). The page shows them under the step. The walks become one
+  `verify` command the project keeps and each step extends.
+
 ## 0.20.0 (2026-11-22)
 
 Builds take less time, measured on a real 20-step build where half the agents' time was

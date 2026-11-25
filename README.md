@@ -101,6 +101,13 @@ step.
   changes made through the shell are caught and reported with how to undo them. It keeps
   Claude from coding before you approve. It is a guardrail, not a sandbox: it doesn't
   stop you, or a program that works around it on purpose.
+- **Guards, not rules files.** Each plan lists checks that make its likely mistakes fail
+  the build (import boundaries, banned easy-to-misuse APIs, strict settings), and every
+  mistake a review catches becomes one where a check can catch its whole class. They live
+  in your linter and checks, with tests, so they keep working after naqsha is gone.
+- **Proof for each step.** Screenshots, recordings and state charts of what was verified
+  go in the plan's `evidence/` folder and show on the page under the step. Recordings stay
+  out of git.
 - **Its hooks** run on every prompt and tool call, in every project, in about 30 ms. They
   only act where a plan is being drafted or built, apart from the commit rule below.
 - **No credit to Claude on your git or GitHub.** Every session is told to leave out the

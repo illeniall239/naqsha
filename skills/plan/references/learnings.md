@@ -14,6 +14,9 @@ A fact belongs here when all of these are true:
   tell the next person, fix that instead; that's the better home.
 - **It's verified.** You saw it happen. A guess isn't a learning.
 - **It will matter again.**
+- **No check can hold it.** A rule an agent must follow ("never import X here", "always use
+  the money type") is a guard, not a line here (`skills/build/references/guards.md`):
+  prose is read once and copied loosely, a failing check isn't.
 
 For example:
 - "Integration tests need `DATABASE_URL` pointing at a database with the `pgcrypto`

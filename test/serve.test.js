@@ -154,3 +154,22 @@ test('bad submissions are refused', async t => {
   assert.equal(checkSubmission({ answers: [{ id: 'Q2', choice: [], text: '', note: 'only on weekdays' }] }), null);
   assert.deepEqual(fs.readdirSync(dir).filter(f => f === 'inbox'), [], 'nothing refused was stored');
 });
+
+test('a step\'s proof is served from evidence/, and recordings stay out of git', async t => {
+  const dir = planDir(t);
+  const base = new URL(start(dir).url);
+  fs.mkdirSync(path.join(dir, 'evidence', 'S3'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'evidence', 'S3', 'empty.png'), 'png bytes');
+  fs.writeFileSync(path.join(dir, 'evidence', 'S3', 'notes.txt'), 'not proof');
+  const get = p => fetch(new URL(p + base.search, base));
+  const png = await get('evidence/S3/empty.png');
+  assert.equal(png.status, 200);
+  assert.equal(png.headers.get('content-type'), 'image/png');
+  assert.equal((await get('evidence/S3/notes.txt')).status, 404, 'images and video only');
+  assert.equal((await get('evidence/S3/missing.png')).status, 404);
+  assert.equal((await get('evidence/S3/%2e%2e%2f%2e%2e%2fplan.js')).status, 404, 'no way out of the step\'s folder');
+  assert.equal((await fetch(new URL('evidence/S3/empty.png', base))).status, 403, 'not without the key');
+  const ignore = fs.readFileSync(path.join(dir, '.gitignore'), 'utf8');
+  assert.match(ignore, /^evidence\/\*\*\/\*\.mp4$/m);
+  assert.match(ignore, /^server\.json$/m);
+});

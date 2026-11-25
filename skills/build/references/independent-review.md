@@ -94,7 +94,11 @@ Check, in this order:
    two key tests and confirm they fail, then restore it exactly. For a break, run only the
    test it should fail and that test's file, never the whole suite; after restoring,
    `git diff --quiet` proves the tree is back.
-5. Modular: answer the review questions in modularity.md for each module touched.
+5. Modular: answer the review questions in modularity.md for each module touched. Guards
+   (guards.md): the ones this step owns exist, have a test and run in the check command;
+   no guard was loosened, baselined or disabled to let the diff through; every disable
+   comment gives its reason. Comments: flag any that justify a workaround ("hacky",
+   "temporary", "for now", a TODO with no issue) or narrate the code.
 6. Performance: hot paths meet performance.md; no traps that grow quietly.
 7. Contracts, reliability and operations: the review questions in data-and-apis.md,
    reliability.md, operability.md and docs-and-setup.md, for whatever the diff touches (a
@@ -109,13 +113,16 @@ Check, in this order:
    emulator or a device suite. Put independent reads and commands in one message as
    parallel tool calls. Does every pass
    claimed in the notes reproduce? Where the working set has a baseline, compare by name:
-   anything failing now that isn't in it is this step's. Was the app walked as run-like-a-user.md requires?
+   anything failing now that isn't in it is this step's. Was the app walked as run-like-a-user.md requires,
+   and does the step's proof (its evidence: screenshots, recording, state chart) show what
+   the step claims?
 
 Report:
 - Verdict: PASS (no blocking findings) or FAIL.
 - Each finding: file:line; what is wrong; a concrete failure case (this input or situation
   leads to this wrong result); blocking or not; how you verified it (the command you ran,
-  or the code you read). A finding with no concrete failure case is a question; label it
+  or the code you read); and the guard that would catch its whole class, if a check can
+  (the tool, and what it would ban), or "no check can: <why>". A finding with no concrete failure case is a question; label it
   as one.
 - Nothing about style beyond what the standards say.
 - What you did not check, and why.

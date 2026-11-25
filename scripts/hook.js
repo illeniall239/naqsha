@@ -33,7 +33,7 @@ const WALK_LIMIT = 20000;
 // Claude Code writes this when the user allows a command, mid-turn.
 const CLAUDE_LOCAL_SETTINGS = '.claude/settings.local.json';
 // What a plan folder holds: the page, the plan, and the page server's files.
-const PLAN_FILES = new Set(['index.html', 'plan.js', 'guide.js', 'review.js', '.gitignore', 'server.json', 'inbox']);
+const PLAN_FILES = new Set(['index.html', 'plan.js', 'guide.js', 'review.js', '.gitignore', 'server.json', 'inbox', 'evidence']);
 // Written by /naqsha:review, read first by every later plan, guide and review.
 const CODEBASE_MAP = 'CODEBASE.md';
 // /naqsha:demo's folders, inside the plans folder.
@@ -372,7 +372,22 @@ function checkPlan(plan) {
   const unchecked = steps.filter(s => !s.doneWhen);
   if (unchecked.length) problems.push(`steps without a "done when" check: ${unchecked.map(s => s.id).join(', ')}`);
   return [...problems, ...checkDesign(plan, steps), ...checkTests(plan, steps), ...checkSecurity(plan, steps), ...checkModules(plan),
-    ...checkExisting(plan, steps)];
+    ...checkExisting(plan, steps), ...checkGuards(plan, steps)];
+}
+
+// The architecture's likely mistakes are made to fail the build, not asked
+// for in prose: each guard says what it prevents, the tool and rule, the check
+// that runs it and the step that adds it.
+function checkGuards(plan, steps) {
+  if (isNa(plan.guards)) return [];
+  if (!Array.isArray(plan.guards) || !plan.guards.length) {
+    return ['no guards (guards: the checks that make this plan\'s likely mistakes fail the build: import boundaries, banned APIs, strict settings; or { "na": ... } when nothing needs one)'];
+  }
+  const ids = new Set(steps.map(s => s.id));
+  const text = x => typeof x === 'string' && x.trim() !== '';
+  const loose = plan.guards.filter(g => !g || !text(g.prevents) || !text(g.tool) || !text(g.rule) || !text(g.check) ||
+    !(ids.has(g.step) || g.status === 'added'));
+  return loose.length ? [`guards without what they prevent, the tool, the rule, the check that runs them and the step that adds them: ${loose.map(g => (g && g.id) || '(unnamed)').join(', ')}`] : [];
 }
 
 // In an existing codebase, changing what other code relies on is how things

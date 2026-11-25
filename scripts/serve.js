@@ -26,7 +26,10 @@ const PAGES = {
 };
 // A demo's rendered files, served from its renders/ folder by name only.
 const RENDERS = /^\/renders\/([A-Za-z0-9][A-Za-z0-9._-]{0,120})$/;
-const MEDIA = { '.mp4': 'video/mp4', '.webm': 'video/webm', '.png': 'image/png', '.jpg': 'image/jpeg', '.gif': 'image/gif', '.vtt': 'text/vtt; charset=utf-8', '.srt': 'text/plain; charset=utf-8' };
+// A build step's proof, from evidence/<step>/, images and video only.
+const EVIDENCE = /^\/evidence\/(S\d+[a-z]?)\/([A-Za-z0-9][A-Za-z0-9._-]{0,120})$/;
+const MEDIA = { '.mp4': 'video/mp4', '.webm': 'video/webm', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.vtt': 'text/vtt; charset=utf-8', '.srt': 'text/plain; charset=utf-8' };
+const PROOF_TYPES = new Set(['.mp4', '.webm', '.png', '.jpg', '.jpeg', '.gif', '.webp']);
 const MAX_BODY = 512 * 1024;
 const MAX_TEXT = 20000;
 const MAX_ITEMS = 200;
@@ -73,6 +76,10 @@ function handle(req, res, dir, key, port) {
   const render = req.method === 'GET' && RENDERS.exec(url.pathname);
   if (render && MEDIA[path.extname(render[1]).toLowerCase()] && !render[1].includes('..')) {
     return sendFile(req, res, path.join(dir, 'renders', render[1]), MEDIA[path.extname(render[1]).toLowerCase()]);
+  }
+  const proof = req.method === 'GET' && EVIDENCE.exec(url.pathname);
+  if (proof && PROOF_TYPES.has(path.extname(proof[2]).toLowerCase()) && !proof[2].includes('..')) {
+    return sendFile(req, res, path.join(dir, 'evidence', proof[1], proof[2]), MEDIA[path.extname(proof[2]).toLowerCase()]);
   }
   if (req.method === 'POST' && url.pathname === '/submit') {
     if (req.headers.origin && !origins.some(o => req.headers.origin === `http://${o}`)) return send(res, 403, 'Forbidden');
@@ -246,9 +253,16 @@ function alive(info, dir) {
 }
 
 // The plan folder is committed; the server's key and the inbox are not.
+// The server's files stay out of git, and so do recordings (screenshots of a
+// step's proof are small and kept).
+const IGNORED = [SERVER_FILE, `${INBOX}/`, 'evidence/**/*.mp4', 'evidence/**/*.webm'];
 function ignoreServerFiles(dir) {
   const f = path.join(dir, '.gitignore');
-  if (!fs.existsSync(f)) fs.writeFileSync(f, `${SERVER_FILE}\n${INBOX}/\n`);
+  let text = '';
+  try { text = fs.readFileSync(f, 'utf8'); } catch { /* none yet */ }
+  const have = new Set(text.split(/\r?\n/));
+  const missing = IGNORED.filter(l => !have.has(l));
+  if (missing.length) fs.writeFileSync(f, text + (text && !text.endsWith('\n') ? '\n' : '') + missing.join('\n') + '\n');
 }
 
 function openBrowser(url) {

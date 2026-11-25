@@ -19,6 +19,17 @@ Start the app once, before changing anything, and walk one existing flow. If it 
 start or the flow fails, that's the state you inherited: tell the user, record it in the
 notes, and don't fix it silently or let it be blamed on the build later.
 
+## One verify command
+
+Walking the app by hand each step costs tokens and drifts. The first step that walks the
+app writes the walk as a script the project keeps: one command (`npm run verify`,
+`scripts/verify`, `make verify`) that starts the app clean, waits for ready, drives the
+flows (Playwright, Maestro, an HTTP script, the CLI itself), saves screenshots into a
+folder you name, and exits non-zero on any failure, error log or unexpected 4xx/5xx. Each
+later step adds its flows to it instead of walking anew. Name it in plan.js
+(`testing.runIt.verify`, that field alone), in the step's notes and in the README. Use it for
+every walk below; drive the app by hand only for what it can't do yet, then add that.
+
 ## After each step with user-facing changes
 
 Any step that changes what a user, a client or an operator sees: a page, an endpoint, a
@@ -69,5 +80,7 @@ end, in one session, as the final proof.
 ## Record the evidence
 
 In the step's notes: the start command and whether it came up clean; each flow walked and
-its result (pass or fail); the screenshots' paths or the response excerpts; console and
-server errors seen (none, or each one listed).
+its result (pass or fail); the response excerpts; console and server errors seen (none, or
+each one listed). Screenshots, recordings and state charts go in `<plan>/evidence/<step>/`
+and are recorded with `T proof`, as the build skill's step 7 says, so the page shows
+them under the step.

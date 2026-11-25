@@ -49,8 +49,15 @@ has no tests.
 Files that change most (`git log --since=6.months --name-only --format= | sort | uniq -c |
 sort -rn | head`), and which of them have no tests. These are where changes go wrong.
 
+## Patterns not to copy
+What an agent would take for this codebase's convention and shouldn't: the pattern, how
+many places, two file:line examples, the way to do it here instead, and fix or fence with
+the guard (tool and rule). A plan that touches the area adds the fence as one of its
+guards.
+
 ## Learnings
-See `LEARNINGS.md` for what was learned the hard way.
+See `LEARNINGS.md` for what was learned the hard way, and `FEATURES.md` for the names of
+the app's features and screens.
 ```
 
 When refreshing, change only the sections the new commits touched, then update the stamp.

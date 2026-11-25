@@ -55,7 +55,9 @@ quietly.
    - **done:** if the step's working set says it needs an independent review, run it
      (`independent-review.md`) on the branch: the change under review is
      `git -C <worktree> diff <base>..HEAD`. Send blocking findings back to that worker
-     (SendMessage) to fix test-first and commit, and repeat until the review passes. If it
+     (SendMessage) to fix test-first and commit, and repeat until the review passes. With
+     each blocking finding, ask the worker for the guard that stops its class
+     (`guards.md`), committed with the fix, and record it with `T add-guard`. If it
      doesn't need one, read the worker's report and diff yourself against the step before
      landing; the checks after landing still apply.
      While a review runs, the next step needn't wait for it: `T ready <plan>/plan.js S#`
@@ -83,7 +85,8 @@ quietly.
      judged against the baseline as the build skill describes.
 
    Either way, if the step changed anything users see, walk it in the running app
-   (`run-like-a-user.md`). You do this, one step at a time, never the workers: one app,
+   (`run-like-a-user.md`) through the project's `verify` command, and save the proof as
+   the build skill's step 7 says. You do this, one step at a time, never the workers: one app,
    one database, no collisions. Keep the app, emulators and devices running between steps
    rather than starting them again each time, and run slow suites (device, emulator,
    browser end-to-end) as the build skill's "Keeping it quick" says for the plan's effort.

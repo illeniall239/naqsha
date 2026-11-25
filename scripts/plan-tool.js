@@ -38,7 +38,7 @@ const { costOf } = require('./cost.js');
 
 // Loaded for every step: security first, test-first, modular, the review
 // checklist, and the brief for the independent reviewer.
-const ALWAYS = ['secure-coding', 'tdd', 'modularity', 'code-quality', 'independent-review'];
+const ALWAYS = ['secure-coding', 'tdd', 'modularity', 'code-quality', 'independent-review', 'guards'];
 // The rest load when a step needs them. The plan says so in steps[].standards;
 // these file patterns are the fallback when it doesn't.
 const BY_FILES = {
@@ -204,6 +204,14 @@ function stepView(plan, id, planFile) {
   if (steps[steps.length - 1] === step) {
     section('Acceptance criteria (finish)', list(t.acceptance).map(a => `- ${a.id}: ${one(a.text)}`));
   }
+  // The project's guards: what this step adds, and what holds already, so the
+  // worker builds inside them instead of around them.
+  const guards = Array.isArray(plan.guards) ? plan.guards.filter(g => g && g.id) : [];
+  section('Guards (guards.md)', [
+    ...guards.filter(g => g.step === step.id && g.status !== 'added').map(g => `- Add in this step: ${g.id} ${one(g.prevents)} (${one(g.tool)}: ${one(g.rule)}; runs in ${one(g.check)})`),
+    ...guards.filter(g => g.status === 'added').map(g => `- In place: ${g.id} ${one(g.prevents)} (${one(g.tool)}: ${one(g.rule)})`),
+    ...(guards.length ? ['Never loosen, baseline or disable one to get this step through; that is a deviation.'] : []),
+  ]);
   const review = reviewFor(plan, step, refs);
   const names = namesFor(steps.indexOf(step));
   section('Independent review', [review.why.length
@@ -655,10 +663,57 @@ function budgetProblems(plan) {
   return [`${n} steps, past the ${effort} budget of ${STEP_BUDGET[effort]}: merge steps that serve one capability (setup is one step; a refactor the next step needs is its first commit), then move whole capabilities to a later milestone in "later". Never drop tests, security work or acceptance criteria to fit`];
 }
 
+// A guard added by the build: a new one, numbered, or one the plan listed,
+// now in place. Recorded with where it came from, shown on the page.
+function addGuard(plan, patch) {
+  const t = (x, max = 300) => typeof x === 'string' && x.trim() !== '' && x.length <= max;
+  if (!Array.isArray(plan.guards)) plan.guards = [];
+  if (patch.id !== undefined) {
+    const g = plan.guards.find(x => x && x.id === patch.id);
+    if (!g) throw new Error(`no guard ${patch.id}; guards are ${plan.guards.map(x => x.id).join(', ') || 'none'}`);
+    for (const k of ['tool', 'rule', 'check']) if (patch[k] !== undefined) { if (!t(patch[k])) throw new Error(`${k} must be text`); g[k] = patch[k]; }
+    g.status = 'added';
+    return `${g.id} added: ${g.prevents}`;
+  }
+  for (const k of ['prevents', 'tool', 'rule', 'check', 'from']) if (!t(patch[k])) throw new Error(`a guard needs ${k} (text): prevents, tool, rule, check, from, step`);
+  if (patch.step !== undefined && !list(plan.steps).some(s => s.id === patch.step)) throw new Error(`no step ${patch.step}`);
+  const n = Math.max(0, ...plan.guards.map(x => Number(String(x && x.id).replace(/^G/, '')) || 0)) + 1;
+  const g = { id: `G${n}`, prevents: patch.prevents, tool: patch.tool, rule: patch.rule, check: patch.check, step: patch.step || '', from: patch.from, status: 'added' };
+  plan.guards.push(g);
+  return `${g.id} added: ${g.prevents}`;
+}
+
+// Proof a step was verified: a screenshot or recording saved in the plan's
+// evidence/<step>/ folder, a state chart, or a short log excerpt.
+const PROOF_FILE = /^evidence\/(S\d+[a-z]?)\/[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.(png|jpe?g|gif|webp|mp4|webm)$/;
+function addProof(plan, id, patch, planFile) {
+  const step = list(plan.steps).find(s => s.id === id);
+  if (!step) throw new Error(`no step ${id}`);
+  const kinds = ['screenshot', 'video', 'statechart', 'log'];
+  if (!kinds.includes(patch.kind)) throw new Error(`kind must be one of ${kinds.join(', ')}`);
+  if (typeof patch.caption !== 'string' || !patch.caption.trim() || patch.caption.length > 200) throw new Error('a caption (up to 200 characters) says what it shows');
+  const p = { kind: patch.kind, caption: patch.caption };
+  if (patch.kind === 'screenshot' || patch.kind === 'video') {
+    const m = PROOF_FILE.exec(String(patch.file || ''));
+    if (!m || m[1] !== id) throw new Error(`file must be evidence/${id}/<name>.png|jpg|gif|webp|mp4|webm, inside the plan folder`);
+    if (!fs.existsSync(path.join(path.dirname(planFile), patch.file))) throw new Error(`${patch.file} isn't there; save it first`);
+    if ((patch.kind === 'video') !== /\.(mp4|webm)$/.test(patch.file)) throw new Error('a video is .mp4 or .webm; a screenshot is an image');
+    p.file = patch.file;
+  } else if (patch.kind === 'statechart') {
+    if (typeof patch.mermaid !== 'string' || !/^\s*stateDiagram(-v2)?\b/.test(patch.mermaid) || patch.mermaid.length > 8000) throw new Error('a statechart is Mermaid starting with stateDiagram-v2');
+    p.mermaid = patch.mermaid;
+  } else {
+    if (typeof patch.text !== 'string' || !patch.text.trim() || patch.text.length > 4000) throw new Error('a log is the excerpt that shows it, as text (up to 4000 characters)');
+    p.text = patch.text;
+  }
+  step.proof = [...list(step.proof).filter(x => !(p.file && x.file === p.file)), p].slice(-30);
+  return `${id}: ${step.proof.length} piece${step.proof.length === 1 ? '' : 's'} of proof`;
+}
+
 function main(argv) {
   const [cmd, file, id] = argv;
-  if (!file || !['step', 'status', 'ready', 'digest', 'update-step', 'set-meta', 'checkpoint', 'baseline', 'cost', 'roll', 'check'].includes(cmd)) {
-    throw new Error('usage: plan-tool.js step|status|ready|digest|update-step|set-meta|checkpoint|baseline|cost|roll|check <plan.js> [S#]');
+  if (!file || !['step', 'status', 'ready', 'digest', 'update-step', 'set-meta', 'checkpoint', 'baseline', 'cost', 'roll', 'check', 'add-guard', 'proof'].includes(cmd)) {
+    throw new Error('usage: plan-tool.js step|status|ready|digest|update-step|set-meta|checkpoint|baseline|cost|roll|check|add-guard|proof <plan.js> [S#]');
   }
   const planFile = path.resolve(file);
   const plan = readPlan(planFile);
@@ -688,6 +743,12 @@ function main(argv) {
   }
   if (cmd === 'roll') {
     const out = roll(plan, Number(id) || 0, Number(argv[3]) || 0);
+    writePlan(planFile, plan);
+    return console.log(out);
+  }
+  if (cmd === 'add-guard' || cmd === 'proof') {
+    const out = cmd === 'add-guard' ? addGuard(plan, readPatch()) : addProof(plan, id, readPatch(), planFile);
+    plan.meta.updated = new Date().toISOString().slice(0, 10);
     writePlan(planFile, plan);
     return console.log(out);
   }

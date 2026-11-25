@@ -118,6 +118,7 @@ history with git log -L or git blame.
 | performance | `performance.md`: only on paths that are hot or loop over large data |
 | docs and setup | `docs-and-setup.md`: does a fresh clone get running from the README |
 | interface | `interface.md`: the accessibility floor, missing states, the defaults it lists, values outside the tokens; with the app running, screenshots at three widths |
+| patterns agents copy | `guards.md`: what an agent would take as this codebase's convention and copy everywhere: workarounds, a deprecated API still in use, two ways of doing one job, comments that justify a hack, disabled lint rules, bare timers or effects patching over a design clash. For each: a count, two file:line examples, the way it should be done here, and whether to fix it (few, contained) or fence it (a guard that bans it in new code, with today's instances in a baseline that only shrinks), naming the tool and rule |
 
 ## 5. Verify and rank
 
@@ -134,7 +135,12 @@ This is yours, not a subagent's.
 ## 6. Write the review and open it
 
 Write `<review folder>/review.js` in the format in
-`${CLAUDE_SKILL_DIR}/references/review-format.md`; read it now. Add any verified gotcha you
+`${CLAUDE_SKILL_DIR}/references/review-format.md`; read it now. Put the patterns agents
+copy, with fix or fence and the guard for each, in the map's "Patterns not to copy", so
+every later plan adds those fences where it works. Write `<plans>/FEATURES.md` if it
+doesn't exist: the app's features and screens as its users name them, each with where it
+is in the interface (route, screen, menu) and where it lives in the code, one line each,
+so the user and every agent mean the same thing by "the sidebar". Add any verified gotcha you
 found (a setup step nobody wrote down, a test that needs a setting) to
 `<plans>/LEARNINGS.md` as `${CLAUDE_PLUGIN_ROOT}/skills/plan/references/learnings.md`
 describes. Then:

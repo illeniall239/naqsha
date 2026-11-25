@@ -253,6 +253,11 @@ label.option { display: block; cursor: pointer; }
 details.more { margin-top: 12px; }
 details.more > summary { cursor: pointer; color: var(--accent); font-size: .88rem; }
 .followup { margin: 2px 0 8px; font-size: .88rem; color: var(--ink-2); }
+.proof { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin-top: 6px; }
+.proof figure { margin: 0; }
+.proof figure.wide { grid-column: 1 / -1; }
+.proof img, .proof video { width: 100%; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); display: block; }
+.proof figcaption { font-size: .82rem; color: var(--ink-2); margin-top: 4px; }
 details.answered { margin-top: 18px; }
 details.answered > summary { cursor: pointer; color: var(--ink-2); font-size: .9rem; margin-bottom: 12px; }
 .phase-nav { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 18px; }
@@ -616,8 +621,26 @@ function stepHtml(p, x) {
         ${arr(x.screens).length ? `<div><span class="lbl">Screens</span>${refChips(x.screens)}</div>` : ''}
         ${tests}
         ${arr(x.standards).length ? `<div><span class="lbl">Standards</span>${x.standards.map(s => `<span class="tag">${esc(s)}</span>`).join(' ')}</div>` : ''}
+        ${arr(x.proof).length ? `<div><span class="lbl">Proof</span><div class="proof">${x.proof.map(proofItem).join('')}</div></div>` : ''}
         ${x.notes ? `<div><span class="lbl">Build notes</span><div class="evidence">${esc(x.notes)}</div></div>` : ''}
       </div></details></li>`;
+}
+
+// What the build verified a step with: screenshots and recordings from the
+// plan's evidence/ folder, state charts, log excerpts.
+const PROOF_SRC = /^evidence\/S\d+[a-z]?\/[A-Za-z0-9][A-Za-z0-9._-]*\.(png|jpe?g|gif|webp|mp4|webm)$/;
+function proofItem(pr) {
+  const q = KEY ? `?key=${encodeURIComponent(KEY)}` : '';
+  const cap = `<figcaption>${txt(pr.caption)}</figcaption>`;
+  if ((pr.kind === 'screenshot' || pr.kind === 'video') && PROOF_SRC.test(String(pr.file || ''))) {
+    const media = /\.(mp4|webm)$/.test(pr.file)
+      ? `<video src="${esc(pr.file)}${q}" controls muted playsinline preload="metadata"></video>`
+      : `<a href="${esc(pr.file)}${q}" target="_blank" rel="noopener"><img src="${esc(pr.file)}${q}" alt="${esc(pr.caption)}" loading="lazy"></a>`;
+    return `<figure>${media}${cap}</figure>`;
+  }
+  if (pr.kind === 'statechart' && pr.mermaid) return `<figure class="wide"><div class="diagram" data-mermaid="${esc(pr.mermaid)}"><pre>${esc(pr.mermaid)}</pre></div>${cap}</figure>`;
+  if (pr.kind === 'log' && pr.text) return `<figure class="wide"><div class="evidence">${esc(pr.text)}</div>${cap}</figure>`;
+  return '';
 }
 
 // ---- sections ------------------------------------------------------------
@@ -699,6 +722,11 @@ const SECTIONS = [
           ${x.notes ? `<div class="foot">${txt(x.notes)}</div>` : ''}</div>`).join('')}</div>`}
       <h3>Interfaces</h3>${rows(a.interfaces, x => ['', `<code>${esc(x.name)}</code> <span style="margin-left:6px">${txt(x.contract)}</span>`, '', x.notes ? txt(x.notes) : ''], false)}`;
   }],
+  ['guards', 'Guards', p => isNa(p.guards) ? na(p.guards) : !arr(p.guards).length ? empty : `
+    <p class="small muted" style="margin-bottom:10px">Checks that make these mistakes fail the build, so no agent can make them and no reviewer has to catch them.</p>
+    ${rows(p.guards, g => [g.id, `${txt(g.prevents)}<div class="small muted">${esc(g.tool)}: ${txt(g.rule)} · runs in <code>${esc(g.check)}</code></div>`,
+      `<span class="pill ${g.status === 'added' ? 'st-done' : 'st-todo'}">${esc(g.status === 'added' ? 'in place' : 'planned')}</span>`,
+      `<span class="faint small">${esc([g.step, g.from && g.from !== 'plan' ? `from ${g.from}` : ''].filter(Boolean).join(' · '))}</span>`, 'guard-' + g.id])}`],
   ['security', 'Security', p => {
     const s = p.security;
     if (isNa(s)) return na(s);
@@ -910,7 +938,7 @@ const TABS = [
   ['requirements', 'Requirements', ['requirements']],
   ['research', 'Research', ['context', 'priorArt', 'research']],
   ['decisions', 'Decisions', ['decisions', 'rejected']],
-  ['architecture', 'Architecture', ['architecture', 'dependencies', 'impact']],
+  ['architecture', 'Architecture', ['architecture', 'guards', 'dependencies', 'impact']],
   ['quality', 'Quality', ['quality']],
   ['security', 'Security', ['security']],
   ['build', 'Build', ['steps', 'testing', 'cost']],

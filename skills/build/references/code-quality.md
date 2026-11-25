@@ -51,8 +51,13 @@ Every piece of new code goes into a module with one job and a small interface.
   similar lines are cheaper than the wrong generalization.
 - No dead code, commented-out code, unused imports or parameters, or debug output left
   behind.
-- Comments explain *why*, when the code can't. Never narrate what the next line does, and
-  don't leave changelog-style comments ("updated to use X"); that's what git is for.
+- Comments are rare. Write one only for what neither the code, a name, a type, a test nor
+  a guard can say: a link to the spec or issue a strange rule comes from, an invariant the
+  type system can't hold. Never narrate the next line, never leave changelog-style notes
+  ("updated to use X"), and never a comment that justifies a workaround ("hacky, but",
+  "temporary", "for now", a TODO with no issue): the next agent reads it as permission to
+  copy the hack. A workaround that has to stay is a deviation or a rule exception with
+  its reason in the disable comment (`guards.md`), where review sees it.
 - Names say what a thing is in this domain. Avoid `data`, `result`, `handleStuff`,
   `utils2` and `NewImprovedService`.
 - Functions do one thing at one level of abstraction. Split a function when it does two

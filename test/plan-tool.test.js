@@ -516,3 +516,40 @@ test('a plan past its effort\'s step budget is held back before the user sees it
   const { checkPlan } = require('../scripts/hook.js');
   assert.ok(!checkPlan({ meta: { kind: 'feature' }, steps: steps(30) }).some(p => /budget/.test(p)));
 });
+
+test('the build records guards it adds, and each step works inside them', () => {
+  const file = planFile({ guards: [{ id: 'G1', prevents: 'UI importing the database', tool: 'dependency-cruiser', rule: 'no-ui-to-db', check: 'npm run lint', step: 'S1', from: 'plan', status: 'planned' }] });
+  assert.match(tool(['step', file, 'S1']).stdout, /## Guards \(guards\.md\)\n- Add in this step: G1 UI importing the database \(dependency-cruiser: no-ui-to-db; runs in npm run lint\)/);
+  assert.equal(tool(['add-guard', file], '{"id":"G1"}').stdout.trim(), 'G1 added: UI importing the database');
+  const r = tool(['add-guard', file], JSON.stringify({ prevents: 'A disable comment with no reason', tool: 'eslint', rule: 'eslint-comments/require-description', check: 'npm run lint', from: 'S2 review', step: 'S2' }));
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), 'G2 added: A disable comment with no reason');
+  const step = tool(['step', file, 'S3']).stdout;
+  assert.match(step, /- In place: G1 UI importing the database/);
+  assert.match(step, /- In place: G2 A disable comment with no reason/);
+  assert.match(step, /Never loosen, baseline or disable one/);
+  assert.deepEqual(readPlan(file).guards.map(g => [g.id, g.status, g.from]), [['G1', 'added', 'plan'], ['G2', 'added', 'S2 review']]);
+  assert.match(tool(['add-guard', file], '{"prevents":"x"}').stderr, /a guard needs tool/);
+  assert.match(tool(['add-guard', file], '{"id":"G9"}').stderr, /no guard G9/);
+});
+
+test('proof is a file saved in the step\'s evidence folder, a state chart or a log', () => {
+  const file = planFile();
+  const dir = path.dirname(file);
+  const proof = (id, p) => tool(['proof', file, id], JSON.stringify(p));
+  assert.match(proof('S1', { kind: 'screenshot', file: 'evidence/S1/empty.png', caption: 'Empty' }).stderr, /isn't there; save it first/);
+  fs.mkdirSync(path.join(dir, 'evidence', 'S1'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'evidence', 'S1', 'empty.png'), 'png');
+  fs.writeFileSync(path.join(dir, 'evidence', 'S1', 'walk.webm'), 'webm');
+  assert.equal(proof('S1', { kind: 'screenshot', file: 'evidence/S1/empty.png', caption: 'No exports yet' }).status, 0);
+  assert.equal(proof('S1', { kind: 'video', file: 'evidence/S1/walk.webm', caption: 'The export flow' }).status, 0);
+  assert.equal(proof('S1', { kind: 'statechart', mermaid: 'stateDiagram-v2\n  [*] --> Idle\n  Idle --> Exporting', caption: 'Export states' }).status, 0);
+  assert.equal(proof('S1', { kind: 'screenshot', file: 'evidence/S1/empty.png', caption: 'No exports yet, again' }).status, 0, 'the same file is replaced, not repeated');
+  assert.deepEqual(readPlan(file).steps[0].proof.map(p => p.kind), ['video', 'statechart', 'screenshot']);
+  assert.match(proof('S1', { kind: 'screenshot', file: 'evidence/S2/empty.png', caption: 'x' }).stderr, /file must be evidence\/S1\//, 'a step\'s proof is in its own folder');
+  assert.match(proof('S1', { kind: 'screenshot', file: '../../etc/passwd', caption: 'x' }).stderr, /file must be evidence\/S1\//);
+  assert.match(proof('S1', { kind: 'video', file: 'evidence/S1/empty.png', caption: 'x' }).stderr, /a video is \.mp4 or \.webm/);
+  assert.match(proof('S1', { kind: 'statechart', mermaid: 'graph TD; A-->B', caption: 'x' }).stderr, /stateDiagram/);
+  assert.match(proof('S1', { kind: 'screenshot', file: 'evidence/S1/empty.png' }).stderr, /a caption/);
+  assert.match(proof('S1', { kind: 'gif' , caption: 'x' }).stderr, /kind must be one of/);
+});

@@ -74,6 +74,7 @@ function writePlan(root, slug, overrides = {}, plansDir = path.join('docs', 'pla
     },
     security: { threats: [{ id: 'T1', threat: 'Email enumeration', mitigation: 'Same response either way', step: 'S1' }] },
     testing: { seams: [{ seam: 'reset module' }], runIt: { start: 'npm start', drive: 'http' }, securityChecks: [{ check: 'Secret scan', command: 'gitleaks git' }] },
+    guards: [{ id: 'G1', prevents: 'Routes reading the users table directly', tool: 'dependency-cruiser', rule: 'no-routes-to-db', check: 'npm run lint', step: 'S1', from: 'plan', status: 'planned' }],
     ...overrides,
   };
   fs.mkdirSync(path.join(root, plansDir, slug), { recursive: true });
@@ -973,4 +974,15 @@ test('every session hears the rule unless the project allows the credit', () => 
   assert.doesNotMatch(p.run({ hook_event_name: 'SessionStart', source: 'startup' }).hookSpecificOutput.additionalContext, /Co-Authored-By/);
   assert.ok(!denied(p.bash(`git commit -m "fix" -m "${TRAILER}"`)));
   assert.ok(!denied(p.bash(`gh pr create --title x --body "${GENERATED}"`)));
+});
+
+test('approval needs the guards that make the plan\'s likely mistakes fail the build', () => {
+  const p = project();
+  p.cmd('plan');
+  writePlan(p.root, 'login', { guards: undefined });
+  assert.match(refusal(p.cmd('approve')), /no guards \(guards: the checks that make/);
+  writePlan(p.root, 'login', { guards: [{ id: 'G1', prevents: 'x', tool: 'eslint', rule: 'no-restricted-imports', check: 'npm run lint', step: 'S9' }] });
+  assert.match(refusal(p.cmd('approve')), /guards without what they prevent, the tool, the rule, the check that runs them and the step that adds them: G1/);
+  writePlan(p.root, 'login', { guards: { na: 'A copy change: nothing for a check to hold' } });
+  approved(p.cmd('approve'), 'an explained na is an answer');
 });
