@@ -70,3 +70,6 @@ Pick what the stack and the architecture call for; don't install a list for its 
   `useEffect` for data loading or derived state, bare timers for UI work, string-built SQL,
   `innerHTML`, `eval`.
 - No floating promises; no unhandled results where the language has them.
+- Where the project has CI, containers or infrastructure code: actionlint and zizmor on the
+  workflows, hadolint on Dockerfiles, tflint and Checkov on Terraform, kubeconform on
+  manifests (`delivery.md`).

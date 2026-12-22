@@ -144,7 +144,7 @@ test('the independent review goes where the risk is, scaled by effort', () => {
 
   assert.match(review('S1'), /^Required: it changes data or an API\. Depth: /, 'standard is the default');
   assert.match(review('S2'), /^Required: it builds a threat mitigation; it proves a hot path\. Depth: /);
-  assert.match(review('S3'), /^Not needed for this step \(effort standard: no threat mitigation, data or API change, concurrency or caching, or hot path\)\. .*finish review covers it/);
+  assert.match(review('S3'), /^Not needed for this step \(effort standard: no threat mitigation, data or API change, concurrency or caching, CI or deploy change, or hot path\)\. .*finish review covers it/);
 
   tool(['set-meta', file], '{"effort":"light"}');
   assert.match(review('S1'), /^Not needed .*effort light: no threat mitigation\)/, 'light reviews only security work');
@@ -674,4 +674,15 @@ test('writing less code never undoes the modules the plan designed', () => {
   const v = tool(['step', planFile(), 'S1']).stdout;
   assert.match(v, /Fewer pieces, still modular \(modularity\.md\): each line goes in the module whose job it is, behind its interface/);
   assert.match(v, /the modules the plan designed are built even if one place calls them today/);
+});
+
+test('a step that touches CI, a container, infrastructure or a deploy loads delivery.md and gets a review at standard', () => {
+  const { stepView } = require('../scripts/plan-tool.js');
+  for (const f of ['.github/workflows/ci.yml', 'Dockerfile', 'infra/main.tf', 'k8s/api.yaml', 'fly.toml', 'apps/web/vercel.json']) {
+    const v = stepView({ meta: { effort: 'standard' }, steps: [{ id: 'S1', title: 'x', files: [f] }, { id: 'S2', title: 'y', files: ['src/a.ts'] }] }, 'S1');
+    assert.match(v, new RegExp(`- delivery\\.md: touches ${f.replace(/[.]/g, '\\.')}`), f);
+    assert.match(v, /Required: it changes CI, a container, infrastructure or a deploy/, f);
+  }
+  const plain = stepView({ meta: { effort: 'standard' }, steps: [{ id: 'S1', title: 'x', files: ['src/deployer.ts', 'src/app.yaml.ts'] }, { id: 'S2', title: 'y' }] }, 'S1');
+  assert.doesNotMatch(plain, /delivery\.md/, 'only real CI, container, infrastructure or deploy files');
 });

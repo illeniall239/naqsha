@@ -12,7 +12,8 @@ step's working set (`plan-tool.js step`) says whether this step needs one, and w
 
 - **light** effort: steps that build a threat mitigation.
 - **standard** (the default): those, plus steps that change data or an API, steps that write
-  to several systems, run concurrently or cache, and steps that prove a hot path.
+  to several systems, run concurrently or cache, steps that change CI, a container,
+  infrastructure or a deploy, and steps that prove a hot path.
 - **thorough**: every step.
 
 How deep it goes also follows the effort, and the working set says which:
@@ -115,7 +116,8 @@ Check, in this order:
    by packing it or by dropping a case, a check or a test.
 6. Performance: hot paths meet performance.md; no traps that grow quietly.
 7. Contracts, reliability and operations: the review questions in data-and-apis.md,
-   reliability.md, operability.md and docs-and-setup.md, for whatever the diff touches (a
+   reliability.md, operability.md, delivery.md and docs-and-setup.md, for whatever the diff
+   touches (a workflow job with a write token or a secret it doesn't need, an image running as root, a
    migration that breaks the running version, an endpoint off the contract, a write to two
    systems with nothing tying them together, check-then-act, a cache key missing the user,
    a setting not checked at startup, docs left behind).

@@ -3,6 +3,23 @@
 Each release is one commit, `naqsha X.Y.Z: ...`, with the version in
 `.claude-plugin/plugin.json`. Update with `claude plugin update naqsha@naqsha`.
 
+## 0.22.1 (2026-12-22)
+
+- **Delivery rules.** A new build reference, `delivery.md`, for CI pipelines, containers,
+  infrastructure as code, deploys and backups: least-privilege workflow permissions, pinned
+  actions, no pull-request text run as shell, no secrets for fork code, OIDC instead of
+  stored keys, protected production deploys; multi-stage, pinned, non-root images with no
+  secrets in their layers; remote, locked state and plan-then-apply for infrastructure; one
+  artifact promoted through the environments, a smoke check and a tested rollback after
+  each deploy; and backups that count only once a restore has worked. Claude writes and
+  checks all of it locally, and never deploys, applies infrastructure or touches a shared
+  environment on its own. It loads for a step that touches workflows, Dockerfiles,
+  Terraform, Kubernetes or a deploy config (Vercel, Netlify, Fly, Render and more); such a
+  step gets an independent review at standard effort; and its guards (actionlint, zizmor,
+  hadolint, tflint, Checkov, kubeconform) are listed for planning.
+- **The progress-row tests pass on Windows.** Their fake file system now matches the paths
+  Claude Code passes on Windows, with backslashes and a drive letter.
+
 ## 0.22.0 (2026-12-22)
 
 One command from plan to build, answers from the page that always reach Claude, and a

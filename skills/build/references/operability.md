@@ -66,7 +66,7 @@ discovered the first time a user hits that path.
 - Risky changes the plan marks go behind a feature flag, so release is separate from deploy
   and there's a kill switch. Each flag has an owner and a later step that removes it.
 - Code rolls back without data loss, because migrations are expand-and-contract
-  (`data-and-apis.md`).
+  (`data-and-apis.md`). The pipeline, the image and the deploy itself: `delivery.md`.
 - Alerts fire on symptoms users feel (the objectives), not on every metric, and on how
   fast the error budget burns (the failures each objective allows in its window): page on
   a fast burn, ticket on a slow one. Each alert has a runbook entry (`docs-and-setup.md`).

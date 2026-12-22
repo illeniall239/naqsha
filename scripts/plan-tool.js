@@ -56,6 +56,8 @@ const BY_FILES = {
   'data-and-apis': /migrat|schema|\.sql$|openapi|swagger|\.proto$|\.graphql$|(^|\/)(api|routes?|controllers?|handlers?)\//i,
   operability: /config|\.env|docker|compose|health|worker|jobs?\/|queue|logger|telemetry|otel/i,
   reliability: /outbox|saga|consumer|producer|publisher|subscriber|redis|kafka|rabbit|sqs|pubsub|nats|celery|sidekiq|bullmq|(^|\/)(events?|messaging|queues?|jobs?|workers?|cron|schedul\w*|caches?|locks?)\//i,
+  // CI, containers, infrastructure and deploy targets.
+  delivery: /(^|\/)\.github\/workflows\/|(^|\/)\.gitlab-ci\.ya?ml$|jenkinsfile|(^|\/)\.circleci\/|azure-pipelines|bitbucket-pipelines|dockerfile|containerfile|\.dockerignore$|\.tf$|\.tfvars$|kustomization|skaffold|helmfile|(^|\/)(k8s|kubernetes|helm|charts|manifests|deploy|deployment|infra|infrastructure|terraform|pulumi)\/|(^|\/)(vercel\.json|netlify\.toml|fly\.toml|render\.ya?ml|railway\.(json|toml)|procfile|serverless\.ya?ml|wrangler\.toml|app\.ya?ml)$/i,
   'docs-and-setup': /readme|(^|\/)docs\/|\.md$|package\.json$|makefile$|justfile$|\.env\.example$|compose\.ya?ml$/i,
   'run-like-a-user': /(^|\/)(pages?|app|views?|components?|templates?|routes?|api|cli|cmd|bin)\//i,
   interface: /\.(tsx|jsx|vue|svelte|astro|css|scss|sass|less|html)$|(^|\/)(components?|pages?|views?|screens?|ui|styles?|layouts?|theme)\//i,
@@ -112,6 +114,7 @@ function reviewFor(plan, step, refs) {
   if (effort === 'standard') {
     if (refs.has('data-and-apis')) why.push('it changes data or an API');
     if (refs.has('reliability')) why.push('it writes to several systems, runs concurrently or caches');
+    if (refs.has('delivery')) why.push('it changes CI, a container, infrastructure or a deploy');
     const arch = plan.architecture && !isNa(plan.architecture) ? plan.architecture : {};
     if (list(arch.hotPaths).some(h => h.provedBy === step.id)) why.push('it proves a hot path');
   }
@@ -275,7 +278,7 @@ function stepView(plan, id, planFile) {
     ? `Required: ${review.why.join('; ')}. ${review.effort === 'thorough'
       ? 'Depth: thorough (up to three rounds; the reviewer reruns every check, the whole suite included).'
       : `Depth: ${review.effort} (one round; the reviewer reruns the attack tests of the threats this step builds and breaks the code for a key test or two, and takes the worker's suite, lint and security-check results where they ran at the commit under review, rerunning only what has none there; never the app, an emulator or a device suite. ${m.buildMode === 'crew' ? 'The coordinator checks' : 'You check'} each blocking fix: it comes with a test that fails without it. Only a security fix goes back to the reviewer, once).`}`
-    : `Not needed for this step (effort ${review.effort}: no threat mitigation${review.effort === 'standard' ? ', data or API change, concurrency or caching, or hot path' : ''}). The builder's own review (code-quality.md) is the check; the finish review covers it.`]);
+    : `Not needed for this step (effort ${review.effort}: no threat mitigation${review.effort === 'standard' ? ', data or API change, concurrency or caching, CI or deploy change, or hot path' : ''}). The builder's own review (code-quality.md) is the check; the finish review covers it.`]);
   // Only a crew build has a worker to name; every build has reviewers.
   const crew = m.buildMode === 'crew';
   const first = crew ? names.worker : names.reviewer;

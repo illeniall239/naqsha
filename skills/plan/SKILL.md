@@ -83,7 +83,7 @@ as layered: no pass-throughs, and no seams with only one side.
   | Research | only what the repo and user can't answer; at most 2 subagents | each significant choice; at most 3 subagents | wide, every choice; at most 5 subagents |
   | Prior art | 2 or 3 implementations | 3 to 5 | as many as hold up |
   | Question rounds | one, where possible | as many as needed | as many as needed |
-  | Independent review | steps that build a threat mitigation | those, plus data or API changes, concurrency or caching, and hot paths | every step |
+  | Independent review | steps that build a threat mitigation | those, plus data or API changes, concurrency or caching, CI or deploy changes, and hot paths | every step |
   | Review depth | one round; reruns the attack tests, takes the worker's results at the same commit | the same as light | up to 3 rounds; reruns everything, the whole suite each round |
   | Device and browser suites | the step's own tests, one target; all every third step and at the finish | the same as light | the whole suite on every target, every step |
   | Running the app | baseline and finish | baseline, every third user-facing step, and the finish | after each user-facing step |
@@ -406,7 +406,7 @@ number without a source. Then fill the remaining sections of `plan.js`:
 - **steps**, in build order:
   - **Order.** For a new app, setup comes first, as one step whose `doneWhen` checks each
     piece in turn: the build and its tests; linting, type checking and the security checks;
-    CI and secrets handling; a one-command setup and a README a fresh clone can follow.
+    CI and secrets handling (`delivery.md`); a one-command setup and a README a fresh clone can follow.
     Split it only where a piece is a project of its own (a second platform, a backend
     beside an app). Then a walking skeleton: the thinnest path from one end to the other (screen, logic, storage) for the
     main flow, working and tested. Then vertical slices: each step adds one behavior
@@ -431,7 +431,7 @@ number without a source. Then fill the remaining sections of `plan.js`:
     state first (CI config, generated code), with a `doneWhen` naming the check that
     replaces them; a `doneWhen` you can actually run; and `standards`, the build
     references it needs beyond the always-loaded ones (`performance`, `data-and-apis`,
-    `reliability`, `operability`, `docs-and-setup`, `run-like-a-user`, `interface`), so the build loads
+    `reliability`, `operability`, `delivery`, `docs-and-setup`, `run-like-a-user`, `interface`), so the build loads
     only those. When unsure, include it.
   - No time estimates: the page computes the build's size from the plan.
 - **needsYou**: what only the user can do, which is where calendar time actually goes when

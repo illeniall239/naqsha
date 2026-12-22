@@ -18,6 +18,12 @@ const BAND = {
 } as const
 
 const OUT = '/tmp/tasks/t1.output'
+// The engine hands handlers the platform's own form of a path: on Windows, backslashes and
+// a drive letter ("C:\\tmp\\tasks\\t1.output"). Fixtures are written in POSIX form, so they
+// match on that.
+const posixPath = (p: string) => p.replace(/\\/g, '/').replace(/^[A-Za-z]:(?=\/)/, '')
+const isPath = (p: string, want: string) => { const q = posixPath(p); return q === want || q.endsWith(want) }
+const fileFor = (files: Record<string, string>, p: string) => Object.keys(files).find(k => isPath(p, k))
 
 test('a background render shows its frames, and goes when it ends', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000 })
@@ -29,8 +35,8 @@ test('a background render shows its frames, and goes when it ends', async ($, on
   }))
   on('agent.list', () => ({ value: [] }))
   on('session.cwd', () => ({ value: '/project' }))
-  on('fs.stat', (_, e) => (e.path === OUT ? { value: { kind: 'file', size: output.length, mtimeMs: clock.now(), isLink: false } } : { deny: 'missing' }))
-  on('fs.read', (_, e) => (e.path === OUT ? { value: output } : { deny: 'missing' }))
+  on('fs.stat', (_, e) => (isPath(e.path, OUT) ? { value: { kind: 'file', size: output.length, mtimeMs: clock.now(), isLink: false } } : { deny: 'missing' }))
+  on('fs.read', (_, e) => (isPath(e.path, OUT) ? { value: output } : { deny: 'missing' }))
 
   await $.session.start({ cwd: '/project', surface: 'terminal', isInteractive: true })
   await $.tool.call({ tool: 'Bash', command: 'npx hyperframes render', description: 'Render the film', run_in_background: true, tool_use_id: 'u1' })
@@ -159,8 +165,8 @@ test('a background download shows its rate and time left', async ($, on) => {
   }))
   on('agent.list', () => ({ value: [] }))
   on('session.cwd', () => ({ value: '/project' }))
-  on('fs.stat', (_, e) => (e.path === OUT ? { value: { kind: 'file', size: output.length, mtimeMs: clock.now(), isLink: false } } : { deny: 'missing' }))
-  on('fs.read', (_, e) => (e.path === OUT ? { value: output } : { deny: 'missing' }))
+  on('fs.stat', (_, e) => (isPath(e.path, OUT) ? { value: { kind: 'file', size: output.length, mtimeMs: clock.now(), isLink: false } } : { deny: 'missing' }))
+  on('fs.read', (_, e) => (isPath(e.path, OUT) ? { value: output } : { deny: 'missing' }))
 
   await $.session.start({ cwd: '/project', surface: 'terminal', isInteractive: true })
   await $.tool.call({ tool: 'Bash', command: 'curl -O model.bin', description: 'Download the model', run_in_background: true, tool_use_id: 'u2' })
@@ -186,8 +192,8 @@ test('after a reload, a background command still running comes back', async ($, 
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('agent.list', () => ({ value: [] }))
   on('session.cwd', () => ({ value: '/project' }))
-  on('fs.stat', (_, e) => (e.path === OUT ? { value: { kind: 'file', size: output.length, mtimeMs: 9_000, isLink: false } } : { deny: 'missing' }))
-  on('fs.read', (_, e) => (e.path === OUT ? { value: output } : { deny: 'missing' }))
+  on('fs.stat', (_, e) => (isPath(e.path, OUT) ? { value: { kind: 'file', size: output.length, mtimeMs: 9_000, isLink: false } } : { deny: 'missing' }))
+  on('fs.read', (_, e) => (isPath(e.path, OUT) ? { value: output } : { deny: 'missing' }))
 
   await $.session.start({ cwd: '/project', surface: 'terminal', isInteractive: true })
   await clock.advance(1_000)
@@ -244,8 +250,8 @@ function quietEngine(on: Parameters<Parameters<typeof test>[1]>[1], extra: { fil
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('agent.list', () => ({ value: [] }))
   on('session.cwd', () => ({ value: '/project' }))
-  on('fs.stat', (_, e) => (e.path in files ? { value: { kind: 'file', size: files[e.path]!.length, mtimeMs: 5, isLink: false } } : { deny: 'missing' }))
-  on('fs.read', (_, e) => (e.path in files ? { value: files[e.path]! } : { deny: 'missing' }))
+  on('fs.stat', (_, e) => { const k = fileFor(files, e.path); return k ? { value: { kind: 'file', size: files[k]!.length, mtimeMs: 5, isLink: false } } : { deny: 'missing' } })
+  on('fs.read', (_, e) => { const k = fileFor(files, e.path); return k ? { value: files[k]! } : { deny: 'missing' } })
 }
 
 async function band($: Parameters<Parameters<typeof test>[1]>[0], working = true) {

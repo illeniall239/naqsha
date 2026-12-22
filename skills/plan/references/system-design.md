@@ -110,7 +110,8 @@ lines, each tied to a driver, in the `quality` section.
   `${CLAUDE_PLUGIN_ROOT}/skills/build/references/performance.md`) and the step whose
   benchmark proves it. Everything not listed is built for clarity. Work moves off the
   request path only when a scenario needs it.
-- **Operational excellence.** How it deploys and rolls back, how migrations run,
+- **Operational excellence.** How it deploys and rolls back (one artifact promoted through
+  the environments, `delivery.md`), how backups are restored and tested, how migrations run,
   configuration in the environment, stateless processes, development close to production
   (Twelve-Factor). Logs, metrics and traces (OpenTelemetry where the stack supports it),
   alerts on the objectives, not on every metric.

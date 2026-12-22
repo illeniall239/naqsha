@@ -157,7 +157,7 @@ Each rule names the weakness it prevents. Apply every one the code touches.
   attackers register them.
 - Check advisories (OSV, GitHub advisories) for the version you install. Commit the
   lockfile. Install from the expected registry (dependency confusion).
-- CI actions are pinned to a commit SHA. Test code, samples and debug features don't ship
+- CI actions are pinned to a commit SHA, and the rest of the pipeline follows `delivery.md`. Test code, samples and debug features don't ship
   (ASVS 15.2.3).
 
 ### LLM features (OWASP Top 10 for LLM Applications)

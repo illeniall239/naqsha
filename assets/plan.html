@@ -397,7 +397,7 @@ function buildSize(p) {
   const hot = p.architecture && Array.isArray(p.architecture.hotPaths) ? p.architecture.hotPaths : [];
   const std = (s, r) => Array.isArray(s.standards) && s.standards.includes(r);
   const reviewed = steps.filter(s => effort === 'thorough' || threats.some(t => t.step === s.id) ||
-    (effort === 'standard' && (std(s, 'data-and-apis') || std(s, 'reliability') || hot.some(h => h.provedBy === s.id)))).length;
+    (effort === 'standard' && (std(s, 'data-and-apis') || std(s, 'reliability') || std(s, 'delivery') || hot.some(h => h.provedBy === s.id)))).length;
   // Mirrors plan-tool.js walkFor: the baseline and the finish, plus every user-facing step at
   // thorough (and in a design), every third at standard.
   const facing = steps.filter(s => std(s, 'run-like-a-user')).length;
