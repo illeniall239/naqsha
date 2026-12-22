@@ -29,3 +29,20 @@ jobs:
           git config --global user.email "ci@example.com"
           git config --global user.name "ci"
       - run: npm test
+
+  # The progress row (hooks/progress.tsx) is tested by Claude Code itself, against the
+  # latest release: a change on its side that breaks the row shows up here.
+  progress-row:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install -g @anthropic-ai/claude-code
+      - run: claude --version
+      - run: claude plugin test .

@@ -17,11 +17,14 @@ step's working set (`plan-tool.js step`) says whether this step needs one, and w
 
 How deep it goes also follows the effort, and the working set says which:
 
-- **standard** and **light:** at most two rounds. The reviewer reruns the step's own tests,
-  its doneWhen checks and the security checks; the whole suite only when the notes show no
-  passing run at the commit under review. It never runs the app, an emulator or a device
-  suite: whoever lands the step walks it. A re-check reads only the fix and runs the tests
-  it touches. A finding that isn't blocking is listed, never a reason for another round.
+- **standard** and **light:** one round. The reviewer reads the diff against the plan,
+  reruns the attack tests of the threats the step builds, and breaks the code for a key
+  test or two. Where the worker reported its suite, lint and security-check results at
+  the commit under review, those stand; it reruns only what has no result there. It never
+  runs the app, an emulator or a device suite: whoever lands the step walks it. You check
+  each blocking fix yourself: it comes with a test that fails without it. Only a security
+  fix goes back to the reviewer, once. A finding that isn't blocking is fixed if it's
+  cheap, or listed in the notes, where the user and the finish review see it.
 - **thorough:** up to three rounds, and the reviewer reruns every check, the whole suite
   included, at each round.
 
@@ -48,13 +51,16 @@ whatever the effort.
    - **Disputed:** if you believe a finding is wrong, answer it with evidence (a test, a
      command's output, the plan's text), not an argument.
    - **Non-blocking:** fix it if it's cheap and inside the step; otherwise list it in the
-     notes for the user.
-4. Send the fixes and rebuttals back to the same reviewer (SendMessage) for a re-check:
-   it checks each finding against the fix and its new test, and runs the tests the fixes
-   touch. At thorough it also runs the whole suite once at the new commit (in the
-   background while it reads the fix). Repeat until it reports no blocking findings. After
-   the depth's last round (two at standard, three at thorough), or if you and the reviewer
-   still disagree, stop and bring it to the user with both sides.
+     notes, where the user and the finish review see it.
+4. **At light and standard:** check each fix yourself: its new test fails without the fix
+   (revert the fix, run that test, restore) and the step's checks pass at the new commit.
+   A security fix, and a rebuttal you'd stand on, go back to the same reviewer (SendMessage)
+   for one re-check of just that. **At thorough:** send the fixes and rebuttals back to the
+   same reviewer for a re-check: it checks each finding against the fix and its new test,
+   runs the tests the fixes touch, and runs the whole suite once at the new commit (in the
+   background while it reads the fix); repeat until it reports no blocking findings, up to
+   three rounds. At any depth, if you and the reviewer still disagree, stop and bring it to
+   the user with both sides.
 5. In the step's notes: the verdict, the number of rounds, each finding and what happened
    to it (fixed, rebutted with evidence, or left for the user), and what the reviewer said
    it didn't check.
@@ -69,20 +75,23 @@ independent. Never skip it silently.
 You are [name], reviewing one step of an approved plan. You review; you don't build. Don't edit
 any file. You may read anything and run read-only commands, tests and checks.
 
-Step: [S#] of [plan folder]/plan.js. Get its working set first:
-node [plugin root]/scripts/plan-tool.js step [plan folder]/plan.js [S#]
+Step: [S#] of [absolute path of plan.js in the main checkout]. Get its working set first
+(the path is absolute: a crew worktree has no plan.js of its own):
+node [plugin root]/scripts/plan-tool.js step [absolute path of plan.js] [S#]
 It has the step's text, tests, doneWhen, the threats and quality scenarios it owns, the
 hot paths it proves, the modules it touches and one line per decision. Open plan.js only
 for something it doesn't carry, and read just that part.
 Project learnings, if any: [plans folder]/LEARNINGS.md.
 Change under review: [git diff command for the step's range].
 Standards: the references the working set lists under "References to read", in
-[plugin root]/skills/build/references/. Read only those.
+[plugin root]/skills/build/references/. Read those, and no others unless the diff touches
+what another covers (a migration, a cache, config, a hot path: check 7 names them); then
+read that one too, and say in the report that the step's list missed it.
 
 Check, in this order:
-1. Scope: does the diff do what the step says, all of it, and nothing else? Anything the
-   plan didn't ask for: a dependency, a layer, an option, unrelated edits, or existing code
-   "fixed" on the side. Every existing caller the working set lists for this step is
+1. Scope: does the diff do what the step says, all of it, and nothing else? A dependency
+   the plan doesn't allow, unrelated edits, or existing code "fixed" on the side is a
+   deviation, so blocking. Code the step doesn't need is check 5. Every existing caller the working set lists for this step is
    updated, or still works as the plan says; search for callers it missed.
 2. Secure: every secure-coding.md rule the diff touches; grep it for the red flags listed
    there; each threat mitigation this step owns is built and has a test that fails without
@@ -98,23 +107,29 @@ Check, in this order:
    (guards.md): the ones this step owns exist, have a test and run in the check command;
    no guard was loosened, baselined or disabled to let the diff through; every disable
    comment gives its reason. Comments: flag any that justify a workaround ("hacky",
-   "temporary", "for now", a TODO with no issue) or narrate the code.
+   "temporary", "for now", a TODO with no issue) or narrate the code. Code the step
+   doesn't need (the working set's "Write only the code this step needs"): a module,
+   layer, option or abstraction with one use, something the codebase, the standard library
+   or an allowed dependency already does, work a later step owns. Non-blocking, unless it
+   copies behavior that already exists and can drift from it. Never ask for shorter code
+   by packing it or by dropping a case, a check or a test.
 6. Performance: hot paths meet performance.md; no traps that grow quietly.
 7. Contracts, reliability and operations: the review questions in data-and-apis.md,
    reliability.md, operability.md and docs-and-setup.md, for whatever the diff touches (a
    migration that breaks the running version, an endpoint off the contract, a write to two
    systems with nothing tying them together, check-then-act, a cache key missing the user,
    a setting not checked at startup, docs left behind).
-8. Evidence: rerun the step's doneWhen checks and security checks, once, at the commit
+8. Evidence, at the commit
    under review. At the depth the working set gives ("Independent review"): thorough
    starts the whole suite in the background with its output in a file as you begin, and
-   reads its result here, so the review goes on while it runs; standard reruns the whole
-   suite only if the notes show no passing run at this commit, and never runs the app, an
-   emulator or a device suite. Put independent reads and commands in one message as
-   parallel tool calls. Does every pass
-   claimed in the notes reproduce? Where the working set has a baseline, compare by name:
-   anything failing now that isn't in it is this step's. Was the app walked as run-like-a-user.md requires,
-   and does the step's proof (its evidence: screenshots, recording, state chart) show what
+   reads its result here, so the review goes on while it runs, and reruns every check;
+   standard and light rerun the attack tests of the threats this step builds, take the
+   worker's results that ran at this commit (check the commit matches) and rerun only
+   what has none, and never run the app, an emulator or a device suite. Put independent
+   reads and commands in one message as parallel tool calls. Does every pass you reran
+   reproduce? Where the working set has a baseline, compare by name:
+   anything failing now that isn't in it is this step's. Where the step was walked (its working set's "Walk the
+   app"), does the step's proof (its evidence: screenshots, recording, state chart) show what
    the step claims?
 
 Report:

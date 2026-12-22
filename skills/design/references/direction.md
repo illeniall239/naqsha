@@ -1,8 +1,7 @@
 # Finding a direction that isn't the default
 
-Why designs come out generic, and the method that stops it. It draws on Anthropic's
-frontend-design work ("distributional convergence") and Paul Bakaus's Impeccable (its
-new-work method, Apache 2.0); read this before proposing directions.
+Why designs come out generic, and the method that stops it. Read this before proposing
+directions.
 
 ## Why it happens
 

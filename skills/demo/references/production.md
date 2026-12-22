@@ -93,7 +93,7 @@ markup and one script:
   background:var(--panel);border:2px solid var(--line);border-radius:30px;padding:60px 70px">
   <div id="SC3-h" class="ln" style="font-family:'D';font-size:60px"><span class="in">Your code is <em>locked</em></span></div>
   <div id="SC3-btn" style="position:absolute;left:70px;bottom:60px;padding:24px 44px;border-radius:18px;
-    background:var(--ink);color:var(--ground);font-family:'M',monospace;font-size:42px">/naqsha:approve</div>
+    background:var(--ink);color:var(--ground);font-family:'M',monospace;font-size:42px">/naqsha:build</div>
 </div>
 <script>
 function scene(tl, at, d, k, c) {

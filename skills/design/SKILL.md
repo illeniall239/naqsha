@@ -1,6 +1,6 @@
 ---
 name: design
-description: Design the interface before building it. Produces a design the user steers on its own local webpage, with live previews of every screen in every state at phone, tablet and desktop width, a token system, and the build steps. Works with or without a backend plan, for web and native apps. Project files stay locked until the user runs /naqsha:approve; /naqsha:build then builds it to the interface standard.
+description: Design the interface before building it. Produces a design the user steers on its own local webpage, with live previews of every screen in every state at phone, tablet and desktop width, a token system, and the build steps. Works with or without a backend plan, for web and native apps. Project files stay locked until the user runs /naqsha:build, which approves it and builds it to the interface standard.
 argument-hint: "<what to design>"
 disable-model-invocation: true
 ---
@@ -10,7 +10,7 @@ disable-model-invocation: true
 The user decides how their product looks and behaves; you research, propose, show, and later
 build it. The deliverable is a design they've seen, not described: every screen rendered in
 every state, in the real colors and type, before any code. A hook locks every project file
-outside the plans folder until the user types `/naqsha:approve`.
+outside the plans folder until the user approves it by typing `/naqsha:build`.
 
 The request: $ARGUMENTS
 
@@ -271,9 +271,9 @@ built by a step. Add a changelog entry, then run the approval hook's own check:
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/plan-tool.js" check <plans>/<slug>/plan.js`. Fix every
 gap it lists that is yours (the exact fields it names, the states, the impact entries, the
 dependencies' overlap), and run it again until it says Ready, so the user's
-`/naqsha:approve` goes through the first time. Then tell the user in a few lines what to
+`/naqsha:build` goes through the first time. Then tell the user in a few lines what to
 look at on the page (the Screens tab, with the phone, tablet and desktop toggle and each
-state), that they can comment on any screen and send it, and that `/naqsha:approve` locks
-the design and `/naqsha:build` builds it. If the check lists a question or decision only
+state), that they can comment on any screen and send it, and that `/naqsha:build` approves
+the design and builds it. If the check lists a question or decision only
 they can answer, name it instead. Start a `wait` for their comments, and after any later
 change, run the check again before saying it's ready.

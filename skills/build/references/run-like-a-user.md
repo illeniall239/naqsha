@@ -30,10 +30,13 @@ later step adds its flows to it instead of walking anew. Name it in plan.js
 (`testing.runIt.verify`, that field alone), in the step's notes and in the README. Use it for
 every walk below; drive the app by hand only for what it can't do yet, then add that.
 
-## After each step with user-facing changes
+## After a step that is walked
 
-Any step that changes what a user, a client or an operator sees: a page, an endpoint, a
-command, a job, an email, a log an operator relies on.
+A step changes what users see when it changes a page, an endpoint, a command, a job, an
+email or a log an operator relies on. The step's working set ("Walk the app") says
+whether it is walked: every one at thorough and in a design, every third at standard
+(with what the steps before it added), and the last step always. Every user-facing step
+adds its flows to the verify command, walked or not.
 
 1. **Start clean.** Set up data the way `runIt` says (migrations, test fixtures), then start
    the app with the project's own command. If it doesn't start, that's a failure of this

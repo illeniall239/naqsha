@@ -274,7 +274,24 @@ export function buildStep(plan) {
     done: plan.steps.filter(s => s && s.status === 'done').length,
     total: plan.steps.length,
     step: doing ? `${doing.id || ''} ${doing.title || ''}`.trim() : '',
+    left: timeLeft(plan),
   };
+}
+
+// The active time the rest of the build takes, from its own measured steps: the middle
+// half of the steps done so far, times the steps left ("3–5 h left"). As plan-tool.js
+// timeLeft says it; nothing until two steps are measured.
+export function timeLeft(plan) {
+  const steps = Array.isArray(plan && plan.steps) ? plan.steps.filter(Boolean) : [];
+  const cost = plan && plan.cost && plan.cost.steps ? plan.cost.steps : {};
+  const per = steps.filter(s => s.status === 'done').map(s => cost[s.id] && cost[s.id].minutes).filter(n => n > 0).sort((a, b) => a - b);
+  const todo = steps.filter(s => s.status !== 'done').length;
+  if (!todo || per.length < 2) return '';
+  const q = f => per[Math.min(per.length - 1, Math.floor(f * per.length))];
+  const lo = q(0.25) * todo, hi = q(0.75) * todo;
+  const hours = n => String(Math.round(n / 6) / 10).replace(/\.0$/, '');
+  if (hi < 90) return `${Math.round(lo)}–${Math.round(hi)} min left`;
+  return lo >= 90 ? `${hours(lo)}–${hours(hi)} h left` : `${Math.round(lo)} min–${hours(hi)} h left`;
 }
 
 // plan.js is `window.NAQSHA = <JSON>;`: the JSON, parsed, or null.

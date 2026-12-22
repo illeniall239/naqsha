@@ -157,7 +157,9 @@ top risks by id and title, what you'd plan first, and what you didn't check.
 
 What the user sends from the page arrives like page answers do: run
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/serve.js" wait <review folder>` in the background, one
-at a time; if it times out, tell them and stop, without restarting it on your own.
+at a time; if it times out, tell them the page is still there and stop, without restarting
+it. What they send later still reaches you: the hook hands it to you with their next
+message, or at the end of your turn if you're working.
 
 - **Plan a fix** for one or more findings: you can't start a plan yourself, so give them the
   command to type, for example

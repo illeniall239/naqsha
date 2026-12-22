@@ -398,7 +398,10 @@ function buildSize(p) {
   const std = (s, r) => Array.isArray(s.standards) && s.standards.includes(r);
   const reviewed = steps.filter(s => effort === 'thorough' || threats.some(t => t.step === s.id) ||
     (effort === 'standard' && (std(s, 'data-and-apis') || std(s, 'reliability') || hot.some(h => h.provedBy === s.id)))).length;
-  const runs = 2 + (effort === 'light' ? 0 : steps.filter(s => std(s, 'run-like-a-user')).length);
+  // Mirrors plan-tool.js walkFor: the baseline and the finish, plus every user-facing step at
+  // thorough (and in a design), every third at standard.
+  const facing = steps.filter(s => std(s, 'run-like-a-user')).length;
+  const runs = 2 + (effort === 'light' ? 0 : effort === 'thorough' || (p.meta || {}).kind === 'design' ? facing : Math.floor(facing / 3));
   return { steps: steps.length, reviewed, runs, effort };
 }
 function indexIds(p) {
@@ -422,10 +425,13 @@ function indexIds(p) {
 let draft = { answers: {}, comments: {}, message: '', sent: {} };
 let status = { text: '', bad: false };
 const opened = new Set();
-const storeKey = () => 'naqsha:' + ((plan && plan.meta && plan.meta.slug) || location.pathname);
+// Per plan: two plans with one slug (another project, served on a reused port) never share answers.
+const storeKey = () => 'naqsha:' + ((plan && plan.meta && plan.meta.slug) || location.pathname) + (plan && plan.meta && plan.meta.created ? ':' + plan.meta.created : '');
 function loadDraft() {
   try {
-    const d = JSON.parse(localStorage.getItem(storeKey()) || 'null');
+    // Drafts saved before the key named the plan's date are still found.
+    const old = 'naqsha:' + ((plan && plan.meta && plan.meta.slug) || location.pathname);
+    const d = JSON.parse(localStorage.getItem(storeKey()) || localStorage.getItem(old) || 'null');
     if (d) draft = { answers: d.answers || {}, comments: d.comments || {}, message: d.message || '', sent: d.sent || {} };
   } catch { /* storage blocked: the draft lives in memory only */ }
 }
@@ -443,9 +449,13 @@ const unsent = (id, a) => answered(a) && draft.sent[id] !== JSON.stringify(a);
 const answerText = a => !a ? '' : typeof a === 'string' ? a
   : [(a.choice || []).join(', '), a.text, a.note && `(${a.note})`].filter(Boolean).join(' · ');
 
-const choice = (id, value, multiple, rec) => `<label class="choice${rec ? ' rec' : ''}">
+// A question's option is text; one written as { label, description } still shows and
+// sends its label, never "[object Object]".
+const optLabel = o => typeof o === 'string' ? o : String((o && (o.label ?? o.name ?? o.text ?? o.value)) ?? '');
+const optDesc = o => (o && typeof o === 'object' && (o.description || o.why)) || '';
+const choice = (id, value, multiple, rec, desc = '') => `<label class="choice${rec ? ' rec' : ''}">
     <input type="${multiple ? 'checkbox' : 'radio'}" name="ans-${esc(id)}" data-id="${esc(id)}" data-f="choice" value="${esc(value)}">
-    <span>${txt(value)}${rec ? ' <span class="pill st-rec plain">recommended</span>' : ''}</span></label>`;
+    <span>${txt(value)}${rec ? ' <span class="pill st-rec plain">recommended</span>' : ''}${desc ? `<span class="muted small" style="display:block">${txt(desc)}</span>` : ''}</span></label>`;
 const ownAnswer = (id, label) => `<input type="text" data-id="${esc(id)}" data-f="text" placeholder="${label}" aria-label="${esc(id)}: ${label}">`;
 const noteBox = id => `<textarea data-id="${esc(id)}" data-f="note" rows="2" placeholder="Notes for Claude (optional)" aria-label="${esc(id)}: notes"></textarea>`;
 const sentLine = id => draft.sent[id] ? `<p class="sent" data-sent="${esc(id)}"></p>` : '';
@@ -460,17 +470,18 @@ function followUp(x) {
 }
 
 function question(q, ask) {
-  const opts = Array.isArray(q.options) ? q.options : [];
+  const raw = Array.isArray(q.options) ? q.options : [];
+  const opts = raw.map(optLabel);
   let body = '';
   if (q.status === 'answered') {
     body = `<div class="answer"><span class="lbl">Your answer</span>${txt(answerText(q.answer))}</div>`;
   } else if (ask && opts.length) {
-    body = `<div class="choices">${opts.map(o => choice(q.id, o, q.multiple, o === q.recommendation)).join('')}</div>
+    body = `<div class="choices">${opts.map((o, i) => choice(q.id, o, q.multiple, o === optLabel(q.recommendation), optDesc(raw[i]))).join('')}</div>
       ${ownAnswer(q.id, 'Something else')}${noteBox(q.id)}${sentLine(q.id)}`;
   } else if (ask) {
     body = `<textarea data-id="${esc(q.id)}" data-f="text" rows="3" placeholder="Your answer" aria-label="${esc(q.id)}: your answer"></textarea>${sentLine(q.id)}`;
   } else if (opts.length) {
-    body = `<div class="choices">${opts.map(o => `<div class="choice${o === q.recommendation ? ' rec' : ''}"><span>${txt(o)}${o === q.recommendation ? ' <span class="pill st-rec plain">recommended</span>' : ''}</span></div>`).join('')}</div>`;
+    body = `<div class="choices">${opts.map(o => `<div class="choice${o === optLabel(q.recommendation) ? ' rec' : ''}"><span>${txt(o)}${o === optLabel(q.recommendation) ? ' <span class="pill st-rec plain">recommended</span>' : ''}</span></div>`).join('')}</div>`;
   }
   return `<div class="q-card" id="${esc(q.id)}">
       <div class="q-h">${idChip(q.id)}<h4>${txt(q.question)}</h4>${pill(q.status || 'open')}</div>
@@ -501,7 +512,8 @@ function optionCard(d, o, pick) {
 
 function decision(d, ask, idPrefix = '') {
   const pick = ask && d.status !== 'decided';
-  const opts = arr(d.options);
+  // A decision's option is { name, pros, cons }; one written as plain text is its name.
+  const opts = arr(d.options).map(o => typeof o === 'string' ? { name: o } : o && o.name == null ? { ...o, name: optLabel(o) } : o).filter(Boolean);
   const visual = opts.some(o => o.preview || o.video || o.storyline);
   const grid = `${opts.some(o => o.preview) ? sizeBar() : ''}<div class="options${visual ? ' wide' : ''}">${opts.map(o => optionCard(d, o, pick)).join('')}</div>`;
   const decided = d.status === 'decided';
@@ -1065,7 +1077,7 @@ function overviewTop(p, ask) {
           : m.status === 'draft' ? 'Answer them in the terminal, or ask Claude for the live page link to answer here.' : ''}</p></div>
       <button type="button" class="primary" data-tab="questions">Go to the questions →</button></div>`
     : ask && m.kind !== 'demo' ? `<div class="callout info"><h2>Ready for your review</h2><p class="small">Read the plan, tab by tab. To change anything, comment on a section and send it to Claude.
-      When you’re happy, type <code>/naqsha:approve</code> in Claude Code. Approval is only that command.</p></div>` : ''}
+      When you’re happy, type <code>/naqsha:build</code> in Claude Code: it approves the plan and starts the build. Approval is only that command.</p></div>` : ''}
     ${accepted.length && m.status === 'draft' ? `<div class="callout bad"><h2>Risks marked as accepted by you</h2>
       <p class="small">These threats will not be mitigated. Approving the plan accepts them. If one wasn’t your decision, say so before you approve.</p>
       ${marks(accepted, 'no', t => `<a class="ref" href="#thr-${esc(t.id)}">${esc(t.id)}</a> ${txt(t.threat)}<br><span class="muted small">Your reason: ${txt(t.acceptedReason)}</span>`)}</div>` : ''}
@@ -1250,6 +1262,7 @@ async function send() {
   const out = toSend();
   if (out.nothing) return;
   setStatus('Sending…');
+  let waiting = true;
   try {
     const r = await fetch('submit?key=' + encodeURIComponent(KEY), {
       method: 'POST',
@@ -1257,6 +1270,7 @@ async function send() {
       body: JSON.stringify({ answers: out.answers, comments: out.comments, message: out.message }),
     });
     if (!r.ok) throw new Error(await r.text());
+    try { waiting = (await r.json()).waiting !== false; } catch { /* an older server: assume it is */ }
   } catch (e) {
     setStatus(`Not sent: ${e.message === 'Failed to fetch' || e.name === 'TypeError' ? 'the page server isn’t running' : e.message}. ` +
       'Everything you wrote is kept here. Ask Claude to restart the page, then send again.', true);
@@ -1267,7 +1281,9 @@ async function send() {
   draft.message = '';
   opened.clear();
   saveDraft();
-  setStatus(`Sent at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. Claude is updating the plan; this page follows along.`);
+  const at = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  setStatus(waiting ? `Sent at ${at}. Claude is updating the plan; this page follows along.`
+    : `Sent at ${at} and kept. Claude isn’t watching the page right now: it picks this up when it finishes what it’s doing, or, if it’s idle, when you type anything in the terminal (“sent” will do).`);
   render(plan);
 }
 
@@ -1370,10 +1386,11 @@ function show(p) {
   const first = !plan;
   plan = p;
   if (first) { loadDraft(); loadView(); }
-  // Forget drafts for questions Claude has recorded.
-  const ids = new Set(openItems(p).map(d => d.id));
-  for (const id of Object.keys(draft.answers)) if (!ids.has(id)) delete draft.answers[id];
-  for (const id of Object.keys(draft.sent)) if (!ids.has(id)) delete draft.sent[id];
+  // Forget drafts for questions Claude has recorded, and only those: a question missing
+  // from this version of plan.js (one being rewritten) keeps what the user wrote.
+  const closed = new Set([...arr(p.questions).filter(q => q && q.status === 'answered'), ...arr(p.decisions).filter(d => d && d.status === 'decided')].map(x => x.id));
+  for (const id of Object.keys(draft.answers)) if (closed.has(id)) delete draft.answers[id];
+  for (const id of Object.keys(draft.sent)) if (closed.has(id)) delete draft.sent[id];
   saveDraft();
   const y = scrollY;
   render(p);

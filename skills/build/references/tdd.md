@@ -7,12 +7,6 @@ after the code tend to restate what the code does instead of what it should do, 
 writing both halves is especially prone to that. Test-first makes the test the
 specification and the code its answer.
 
-This builds on Kent Beck's red-green-refactor, Matt Pocock's `tdd` skill (seams, vertical
-slices, the anti-patterns) and superpowers' `test-driven-development` (watch it fail,
-delete code written first). It adds outside-in acceptance tests, tests for attacks before
-their defenses, characterization of untested code, property, contract and mutation checks,
-determinism rules, and a record of each red run.
-
 ## The loop
 
 Each step starts from the tests the plan lists for it (`steps[].tests`).

@@ -6,10 +6,6 @@ size: a function, a file, a package, a service. Why: a change, a bug, or a secur
 lands in one place instead of spreading across every caller. That's what lets a person, or
 the next AI session, change the code safely without reading all of it.
 
-The ideas come from Parnas's information hiding ("On the Criteria To Be Used in Decomposing
-Systems into Modules", 1972) and Ousterhout's deep modules (*A Philosophy of Software
-Design*). The vocabulary follows Matt Pocock's `codebase-design` skill.
-
 ## What a module is
 
 - **One responsibility.** It has one reason to change. Describe it in one sentence without

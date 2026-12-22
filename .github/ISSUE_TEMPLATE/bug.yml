@@ -15,7 +15,7 @@ body:
     attributes:
       label: Command
       description: Which `/naqsha:` command, and at what point.
-      placeholder: /naqsha:approve, right after the plan said it was ready
+      placeholder: /naqsha:build, right after the plan said it was ready
     validations:
       required: true
   - type: textarea

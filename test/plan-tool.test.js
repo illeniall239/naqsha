@@ -6,7 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { readPlan } = require('../scripts/hook.js');
+const { readPlan, writePlan } = require('../scripts/hook.js');
 
 const TOOL = path.join(__dirname, '..', 'scripts', 'plan-tool.js');
 
@@ -120,7 +120,7 @@ test('a checkpoint keeps your place inside a step until it is done', () => {
 
   // A newer checkpoint replaces the old one; done clears it.
   tool(['checkpoint', file, 'S2'], '{"next":"run the suite"}');
-  assert.doesNotMatch(tool(['step', file, 'S2']).stdout, /attack test/);
+  assert.doesNotMatch(tool(['step', file, 'S2']).stdout, /Did: wrote the attack test/);
   tool(['update-step', file, 'S2'], '{"status":"done"}');
   assert.equal(readPlan(file).steps[1].checkpoint, undefined);
   assert.doesNotMatch(tool(['step', file, 'S2']).stdout, /Where you left off/);
@@ -335,7 +335,7 @@ test('the roll deals which worlds become directions, records it, and a re-roll n
   assert.match(roll().stderr, /at least 3 candidate worlds/);
 });
 
-test('check says what /naqsha:approve would say, before the user runs it', t => {
+test('check says what /naqsha:build would say, before the user runs it', t => {
   const { checkPlan } = require('../scripts/hook.js');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'naqsha-check-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -344,7 +344,7 @@ test('check says what /naqsha:approve would say, before the user runs it', t => 
   fs.writeFileSync(file, `window.NAQSHA = ${JSON.stringify(plan)};\n`);
   const r = spawnSync('node', [TOOL, 'check', file], { encoding: 'utf8' });
   assert.equal(r.status, 1);
-  assert.match(r.stdout, /^Not ready\. \/naqsha:approve would refuse it for:/);
+  assert.match(r.stdout, /^Not ready\. \/naqsha:build would refuse to approve it for:/);
   for (const problem of checkPlan(plan)) assert.ok(r.stdout.includes(problem), `the hook's own list: ${problem}`);
   assert.match(r.stdout, /unanswered questions or open decisions: Q1|unanswered questions: Q1/);
 });
@@ -356,7 +356,7 @@ test('the cost report says where a step looks wasted, with the numbers', () => {
     { name: 'Pollux · review S3', where: 'S3', calls: 30 }, { name: 'Castor · review S3', where: 'S3', calls: 20 }, { name: 'Atlas · build S4', where: 'S4', calls: 300, context: 300000 }];
   const flags = flagsFor('S3', step, agents, 3e6);
   assert.match(flags.join('\n'), /The session's own context was 450k tokens, so each of its 50 actions re-read it: 4\.0M of this step's 10\.0M\. \/compact/);
-  assert.match(flags.join('\n'), /Hermes took 281 calls with a context of 210k at the median; a worker hands off at about 60/);
+  assert.match(flags.join('\n'), /Hermes took 281 calls with a context of 210k at the median; a worker hands off at about 120/);
   assert.doesNotMatch(flags.join('\n'), /Orion/, 'a long worker that stayed lean is not flagged');
   assert.doesNotMatch(flags.join('\n'), /Atlas/, 'only this step\'s agents');
   assert.match(flags.join('\n'), /3 review rounds/);
@@ -416,18 +416,18 @@ test('the build tunes itself from each step\'s measurements, both ways, and neve
   const plan = { meta: {} };
   const step = extra => ({ steps: { S1: { weight: 1, builders: 1, reviews: 1, suiteRuns: { build: 1, review: 1 }, ...extra } }, agents: [] });
   let r = tune(plan, step({ longWorkers: [{ name: 'Hermes · build S1', calls: 281, context: 144000 }], suiteRuns: { build: 7, review: 4 } }), 'S1');
-  assert.equal(plan.tuning.handoffCalls, 50);
-  assert.match(r.changes.join('\n'), /workers hand off at about 50 calls/);
+  assert.equal(plan.tuning.handoffCalls, 100);
+  assert.match(r.changes.join('\n'), /workers hand off at about 100 calls/);
   assert.match(r.changes.join('\n'), /workers: Run the whole suite once/);
   assert.match(r.changes.join('\n'), /reviewers: Run the whole suite once per round/);
   assert.match(plan.tuning.history[0].why, /Hermes took 281 calls at a 144k context/);
   tune(plan, step({ longWorkers: [{ name: 'Orion · build S2', calls: 120, context: 200000 }] }), 'S1');
   tune(plan, step({ longWorkers: [{ name: 'Orion · build S3', calls: 120, context: 200000 }] }), 'S1');
-  assert.equal(plan.tuning.handoffCalls, 40, 'never below 40');
+  assert.equal(plan.tuning.handoffCalls, 80, 'never below 80');
   assert.equal(tune(plan, step({ suiteRuns: { build: 9, review: 9 } }), 'S1').changes.length, 0, 'a rule is added once (and that step was lean)');
-  assert.equal(plan.tuning.handoffCalls, 40);
+  assert.equal(plan.tuning.handoffCalls, 80);
   r = tune(plan, step(), 'S1');
-  assert.equal(plan.tuning.handoffCalls, 50, 'two lean steps give workers room again');
+  assert.equal(plan.tuning.handoffCalls, 100, 'two lean steps give workers room again');
   assert.match(plan.tuning.history[plan.tuning.history.length - 1].why, /two steps in a row stayed lean/);
   r = tune(plan, step({ reviews: 3, flags: ['2.9x a typical step of this plan.'] }), 'S1');
   assert.match(r.actions.join('\n'), /add the findings that cost the extra rounds to LEARNINGS\.md under "Caught in review"/);
@@ -492,7 +492,9 @@ test('a project remembers how its last build ran, and the next plan is told', ()
 
 test('the review depth follows the effort', () => {
   const file = planFile();
-  assert.match(tool(['step', file, 'S2']).stdout, /Depth: standard \(at most two rounds;[^\n]*never the app, an emulator or a device suite/);
+  const standard = tool(['step', file, 'S2']).stdout;
+  assert.match(standard, /Depth: standard \(one round;[^\n]*takes the worker's suite, lint and security-check results where they ran at the commit under review/);
+  assert.match(standard, /never the app, an emulator or a device suite[^\n]*Only a security fix goes back to the reviewer, once/);
   tool(['set-meta', file], '{"effort":"thorough"}');
   assert.match(tool(['step', file, 'S2']).stdout, /Depth: thorough \(up to three rounds/);
 });
@@ -512,7 +514,7 @@ test('a plan past its effort\'s step budget is held back before the user sees it
   assert.doesNotMatch(check({ effort: 'thorough' }, 12), /budget/);
   assert.match(check({ effort: 'thorough' }, 13), /past the thorough budget of 12/);
   assert.doesNotMatch(check({ kind: 'design' }, 20), /steps, past the/, 'a design\'s steps are its screens');
-  // The budget is Claude's to meet; it never becomes a reason /naqsha:approve refuses.
+  // The budget is Claude's to meet; it never becomes a reason /naqsha:build refuses.
   const { checkPlan } = require('../scripts/hook.js');
   assert.ok(!checkPlan({ meta: { kind: 'feature' }, steps: steps(30) }).some(p => /budget/.test(p)));
 });
@@ -552,4 +554,124 @@ test('proof is a file saved in the step\'s evidence folder, a state chart or a l
   assert.match(proof('S1', { kind: 'statechart', mermaid: 'graph TD; A-->B', caption: 'x' }).stderr, /stateDiagram/);
   assert.match(proof('S1', { kind: 'screenshot', file: 'evidence/S1/empty.png' }).stderr, /a caption/);
   assert.match(proof('S1', { kind: 'gif' , caption: 'x' }).stderr, /kind must be one of/);
+});
+
+test('a build choice left null is unset, and crew mode never carries into a light plan', () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'naqsha-proj-')));
+  fs.mkdirSync(path.join(root, '.git'));
+  fs.mkdirSync(path.join(root, '.claude'));
+  fs.writeFileSync(path.join(root, '.claude', 'naqsha.json'), JSON.stringify({ build: { buildReview: 'run', buildMode: 'crew', crewParallel: 2 } }));
+  const write = (slug, meta) => {
+    const f = path.join(root, 'docs', 'plans', slug, 'plan.js');
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, `window.NAQSHA = ${JSON.stringify({ meta: { title: slug, status: 'approved', ...meta }, steps: [{ id: 'S1', title: 'x' }] })};\n`);
+    return f;
+  };
+  assert.match(tool(['status', write('nulls', { buildReview: null, buildMode: null, crewParallel: null })]).stdout,
+    /Last build in this project: run through, crew, 2 at a time\./);
+  const light = tool(['status', write('small', { effort: 'light', buildMode: null })]).stdout;
+  assert.match(light, /Last build in this project: run through\. Use the same \(set-meta with \{"buildReview":"run"\}\)/);
+});
+
+test('cost reads only the logs written since the plan began, and counts a split step', () => {
+  const logs = fs.mkdtempSync(path.join(os.tmpdir(), 'naqsha-logs-'));
+  const reply = (id, at, usage) => JSON.stringify({ type: 'assistant', timestamp: at, message: { id, model: 'claude-opus-5-5', usage } });
+  // An old session's log, last written long before this plan: its records would count if read.
+  const old = path.join(logs, 'old.jsonl');
+  fs.writeFileSync(old, reply('o1', '2026-10-25T10:00:00Z', { input_tokens: 999 }));
+  fs.utimesSync(old, new Date('2026-10-01'), new Date('2026-10-01'));
+  fs.mkdirSync(path.join(logs, 'main', 'subagents'), { recursive: true });
+  fs.writeFileSync(path.join(logs, 'main.jsonl'), '');
+  fs.writeFileSync(path.join(logs, 'main', 'subagents', 'a.jsonl'), reply('a1', '2026-10-25T10:00:00Z', { input_tokens: 100 }));
+  fs.writeFileSync(path.join(logs, 'main', 'subagents', 'a.meta.json'), JSON.stringify({ description: 'Orion · build S2b' }));
+  const file = planFile({ meta: { title: 'X', slug: 'x', status: 'building', draftedFrom: '2026-10-24T09:00:00Z', approvedAt: '2026-10-24T11:00:00Z' } });
+  const plan = readPlan(file);
+  plan.steps.push({ id: 'S2b', title: 'the rest of S2', status: 'todo' });
+  fs.writeFileSync(file, `window.NAQSHA = ${JSON.stringify(plan)};\n`);
+  const r = spawnSync('node', [TOOL, 'cost', file], { encoding: 'utf8', env: { ...process.env, NAQSHA_TRANSCRIPTS: logs } });
+  assert.equal(r.status, 0, r.stderr);
+  const c = readPlan(file).cost;
+  assert.equal(c.total, 100, 'the old log was skipped');
+  assert.equal(c.steps.S2b.weight, 100, 'an agent named for S2b counts for S2b');
+});
+
+test('the app is walked every third user-facing step at standard, every one at thorough, and always at the finish', () => {
+  const { walkFor, stepView } = require('../scripts/plan-tool.js');
+  const steps = ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8'].map((id, i) =>
+    ({ id, title: id, files: i === 3 ? ['src/core/money.ts'] : [`src/pages/p${i}.tsx`] }));
+  const walked = meta => steps.filter(s => walkFor({ meta, steps }, s).walk).map(s => s.id).join(',');
+  // S4 changes nothing users see, so the third user-facing step is S3 and the sixth is S7.
+  assert.equal(walked({ effort: 'standard' }), 'S3,S7,S8');
+  assert.equal(walked({}), 'S3,S7,S8', 'standard is the default');
+  assert.equal(walked({ effort: 'light' }), 'S8');
+  assert.equal(walked({ effort: 'thorough' }), 'S1,S2,S3,S5,S6,S7,S8');
+  assert.equal(walked({ effort: 'standard', kind: 'design' }), 'S1,S2,S3,S5,S6,S7,S8', 'a design is checked against its previews each step');
+  const view = stepView({ meta: { effort: 'standard' }, steps }, 'S2');
+  assert.match(view, /## Walk the app[^\n]*\nNot after this step \(user-facing step 2: every third one is walked, and that walk covers this one\)\. Add this step's flows to the verify command, so the next walk covers them/);
+  assert.match(stepView({ meta: { effort: 'standard' }, steps }, 'S3'), /After this step: yes \(user-facing step 3/);
+});
+
+test('JSON can be the last argument, a missing step or plan says what to give, and the coordinator keeps its place between steps', () => {
+  const file = planFile();
+  assert.equal(tool(['update-step', file, 'S1', '{"status":"doing"}']).status, 0);
+  assert.equal(readPlan(file).steps[0].status, 'doing');
+  assert.match(tool(['step', file]).stderr, /name the step: plan-tool\.js step <plan\.js> S#; steps are S1/);
+  const crewPath = path.join(os.tmpdir(), 'app-crew', 'export-S2', 'docs', 'plans', 'export', 'plan.js');
+  assert.match(tool(['step', crewPath, 'S2']).stderr, /no plan at .*main checkout: a crew worktree has no plan\.js of its own/);
+
+  tool(['update-step', file, 'S1', '{"status":"done"}']);
+  assert.match(tool(['checkpoint', file, 'S1', '{"next":"x"}']).stderr, /checkpoint the plan: checkpoint <plan\.js> with no step/);
+  assert.equal(tool(['checkpoint', file, '{"did":"S1 landed","next":"start Orion on S2","open":["Iris still reviewing"]}']).status, 0);
+  assert.match(tool(['status', file]).stdout, /Coordinator's checkpoint \([^)]+\): did S1 landed; next start Orion on S2; open: Iris still reviewing/);
+});
+
+test('the time left is measured from the steps done, and "use the recommendations" takes them', () => {
+  const { timeLeft } = require('../scripts/plan-tool.js');
+  const steps = ['S1', 'S2', 'S3', 'S4'].map((id, i) => ({ id, status: i < 2 ? 'done' : 'todo' }));
+  assert.equal(timeLeft({ meta: {}, steps }), null, 'nothing measured, nothing said');
+  const t = timeLeft({ meta: {}, steps, cost: { steps: { S1: { minutes: 50 }, S2: { minutes: 70 } } } });
+  assert.match(t.text, /^about 1\.7 h to 2\.3 h of active work, for 2 steps at 50 min to 70 min each \(the middle of the 2 measured so far\)/);
+
+  const file = planFile({ meta: { title: 'X', slug: 'x', status: 'draft' }, changelog: [],
+    questions: [{ id: 'Q1', status: 'open', options: ['a', 'b'], recommendation: 'b' }, { id: 'Q2', status: 'open' }],
+    decisions: [{ id: 'D1', status: 'open', recommendation: 'Postmark' }, { id: 'D2', status: 'decided', choice: 'x' }] });
+  const out = tool(['recommend', file]).stdout;
+  assert.match(out, /Took the recommendation for: Q1, D1\. Still open, with no recommendation: Q2; ask the user\./);
+  const p = readPlan(file);
+  assert.deepEqual(p.questions[0].answer.choice, ['b']);
+  assert.deepEqual([p.decisions[0].status, p.decisions[0].decidedBy, p.decisions[1].choice], ['decided', 'user accepted recommendation', 'x']);
+});
+
+test("a build's step times are compared with the project's earlier builds at the same effort, and no others", () => {
+  const { timingView } = require('../scripts/plan-tool.js');
+  const plans = fs.mkdtempSync(path.join(os.tmpdir(), 'naqsha-plans-'));
+  const put = (slug, meta, minutes) => {
+    const steps = minutes.map((m, i) => ({ id: `S${i + 1}`, status: 'done' }));
+    const cost = { steps: Object.fromEntries(minutes.map((m, i) => [`S${i + 1}`, { minutes: m, reviews: 1 }])) };
+    fs.mkdirSync(path.join(plans, slug));
+    const f = path.join(plans, slug, 'plan.js');
+    writePlan(f, { meta: { title: slug, slug, ...meta }, steps, cost });
+    return f;
+  };
+  put('old', { status: 'done', effort: 'standard', buildMode: 'crew' }, [30, 40, 50, 60]);
+  put('thorough-one', { status: 'done', effort: 'thorough' }, [100, 120]);
+  const now = put('new', { status: 'done', effort: 'standard' }, [20, 30, 35]);
+  const out = timingView(readPlan(now), now);
+  assert.match(out, /This build \(standard\): 3 steps, 30 min a step at the median \(20 to 35\), 3 review rounds/);
+  assert.match(out, /Earlier: old \(standard, crew\): 4 steps, 50 min a step at the median \(40 to 60\), 4 review rounds: this build's steps ran 40% faster\./);
+  assert.doesNotMatch(out, /thorough-one/, 'a different effort is not compared');
+});
+
+test('every working set says to write only the code the step needs, and never to cut the safety work for it', () => {
+  const file = planFile();
+  const v = tool(['step', file, 'S1']).stdout;
+  assert.match(v, /## Write only the code this step needs\n.*the codebase already has it \(call it\)/);
+  assert.match(v, /never worse code: no packing logic into clever one-liners, no skipped edge cases/);
+  assert.match(v, /Never cut: the tests, input validation at trust boundaries/);
+});
+
+test('writing less code never undoes the modules the plan designed', () => {
+  const v = tool(['step', planFile(), 'S1']).stdout;
+  assert.match(v, /Fewer pieces, still modular \(modularity\.md\): each line goes in the module whose job it is, behind its interface/);
+  assert.match(v, /the modules the plan designed are built even if one place calls them today/);
 });

@@ -5,10 +5,6 @@ agent in its own git worktree, a separate reviewer checks it, and you land it. W
 context stays small however long the plan is, every step starts with a clean head, and
 steps that don't touch the same files can run at the same time.
 
-This borrows firstmate's discipline (github.com/kunchenguid/firstmate): one liaison, workers
-supervised and not trusted, scripts for the mechanics, and unlanded work never thrown away
-quietly.
-
 ## Rules
 
 - **You are the only one who talks to the user.** Workers report to you. Bring the user
@@ -29,9 +25,10 @@ quietly.
    `git switch -c build/<slug>`).
 2. In an existing codebase, take the checks' baseline yourself before starting any worker,
    as the build skill describes (`T baseline`). Every worker's working set then carries it.
-3. Parallel runs need tests that don't share state: no common database, ports or files
-   between two test runs. If the plan's testing strategy doesn't show that, keep
-   `crewParallel` at 1.
+3. Two steps run at once unless `crewParallel` says otherwise: the build then takes about
+   as long as its longest chain of steps. Parallel runs need tests that don't share state:
+   no common database, ports or files between two test runs. Check the test setup; if two
+   runs would collide, set `crewParallel` to 1 and tell the user why in one line.
 
 ## The loop
 
@@ -46,16 +43,18 @@ quietly.
    "Names" section says: the description starts with the name ("Orion · build S5"), and the
    user hears "Orion is building S5". Give it the worker brief below with the brackets
    filled in. Run them in the background when there's more
-   than one. Write a checkpoint naming the workers you're waiting on, then end your turn;
-   you're woken when one reports, or by the user's answer to the step limit (the build
-   skill's "When a step passes its limit"). Keep each agent's description exactly
-   "<Name> · build S#" or "<Name> · review S#" (a fix or a resume is still "build S#"):
-   the progress row times each step by it.
+   than one. Keep each agent's description exactly "<Name> · build S#" or "<Name> · review
+   S#" (a fix or a resume is still "build S#"): the progress row times each step by it.
+   Then write your checkpoint, `T checkpoint <plan>/plan.js` with no step: what landed, the
+   workers and reviewers running, what you wait on. End your turn; you're woken when one
+   reports, or by the user's answer to the step limit (the build skill's "When a step
+   passes its limit").
 4. When a worker reports:
    - **done:** if the step's working set says it needs an independent review, run it
      (`independent-review.md`) on the branch: the change under review is
      `git -C <worktree> diff <base>..HEAD`. Send blocking findings back to that worker
-     (SendMessage) to fix test-first and commit, and repeat until the review passes. With
+     (SendMessage, so it keeps its context; never a fresh worker for fixes) to fix
+     test-first and commit, then check the fixes at the depth the working set gives. With
      each blocking finding, ask the worker for the guard that stops its class
      (`guards.md`), committed with the fix, and record it with `T add-guard`. If it
      doesn't need one, read the worker's report and diff yourself against the step before
@@ -84,8 +83,9 @@ quietly.
      environment config. Run the project's whole test suite and the security checks,
      judged against the baseline as the build skill describes.
 
-   Either way, if the step changed anything users see, walk it in the running app
-   (`run-like-a-user.md`) through the project's `verify` command, and save the proof as
+   Either way, when the step's working set says to walk the app after it, walk it in the
+   running app (`run-like-a-user.md`) through the project's `verify` command, run in the
+   background while you record the step and start the next workers, and save the proof as
    the build skill's step 7 says. You do this, one step at a time, never the workers: one app,
    one database, no collisions. Keep the app, emulators and devices running between steps
    rather than starting them again each time, and run slow suites (device, emulator,
@@ -113,8 +113,9 @@ re-reading itself. So:
   background command that exits when the condition is true (`until <check>; do sleep 10;
   done`, run in the background), then end your turn; you're woken when it exits.
 - **One check per landing,** as step 6 says, not again before and after recording it.
-- **Hand off a worker that runs long.** When a worker reports past about 60 calls without
-  handing off, its next brief says so: a fresh worker on the same branch costs less.
+- **Hand off a worker that runs long.** The brief tells each worker to hand off at about
+  120 calls, or where "How this build is tuned" says. If one reports done well past that,
+  `T cost` flags it and tightens the hand-off for the next workers; nothing to do yourself.
 - **Compact at a step boundary when the hook says the context is large.** Tell the user in
   one line that `/compact` is due; after it, the hook hands back the step in progress and
   the crew. A new session per plan does the same.
@@ -170,7 +171,7 @@ summary and the failures. Inside the test-first loop, run only the test you're w
 and its module's tests (tdd.md shows how per runner); run the whole suite once, before you
 report done or hand off. Report the whole-suite result with the commit it ran on, since
 the coordinator may rely on it instead of rerunning. If you pass the hand-off point your working set gives ("How this build
-is tuned"; about 60 tool calls when it doesn't say) and the step isn't done, stop at the
+is tuned"; about 120 tool calls when it doesn't say) and the step isn't done, stop at the
 next green: commit, and report a handoff with what's done, the next action, and the files
 in progress. Follow that section's rules for your role too. A fresh worker continues from your commits.
 

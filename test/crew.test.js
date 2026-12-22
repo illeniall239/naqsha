@@ -152,12 +152,16 @@ test('ready batches steps that can run together', t => {
   ]);
   const tool = (...a) => spawnSync('node', [TOOL, a[0], r.planFile, ...a.slice(1)], { encoding: 'utf8', input: a[a.length - 1] });
   let out = tool('ready').stdout;
-  assert.match(out, /parallel limit 1/);
-  assert.match(out, /Start now: S2\n/);
-  assert.match(out, /Ready but waiting: S3 \(shares src\/b\.js\), S4 \(parallel limit\)/);
+  assert.match(out, /parallel limit 2/, 'two at once unless the plan says otherwise');
+  assert.match(out, /Start now: S2, S4\n/);
+  assert.match(out, /Ready but waiting: S3 \(shares src\/b\.js\)\n/);
   assert.match(out, /Not ready: S5 \(after S2\)/);
 
-  assert.equal(spawnSync('node', [TOOL, 'set-meta', r.planFile], { input: '{"buildMode":"crew","crewParallel":3}' }).status, 0);
+  assert.equal(spawnSync('node', [TOOL, 'set-meta', r.planFile], { input: '{"buildMode":"crew","crewParallel":1}' }).status, 0);
+  out = tool('ready').stdout;
+  assert.match(out, /Start now: S2\n/, 'tests that share state run one at a time');
+  assert.match(out, /Ready but waiting: S3 \(shares src\/b\.js\), S4 \(parallel limit\)/);
+  assert.equal(spawnSync('node', [TOOL, 'set-meta', r.planFile], { input: '{"crewParallel":3}' }).status, 0);
   out = tool('ready').stdout;
   assert.match(out, /Start now: S2, S4\n/, 'S3 shares a file with S2, so it waits even with room');
   assert.match(spawnSync('node', [TOOL, 'set-meta', r.planFile], { input: '{"crewParallel":9}', encoding: 'utf8' }).stderr, /one of 1, 2, 3, 4/);

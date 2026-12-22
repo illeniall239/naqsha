@@ -56,12 +56,15 @@ function readLog(file, agent, suite) {
   return out;
 }
 
-function readAll(dir, suite) {
+// A log last written before the plan began holds nothing of it, so it isn't read:
+// a project's logs grow with every session it has had.
+function readAll(dir, suite, since = 0) {
   const records = [];
+  const fresh = f => { try { return fs.statSync(f).mtimeMs >= since; } catch { return false; } };
   for (const f of safeDir(dir)) {
-    if (f.endsWith('.jsonl')) records.push(...readLog(path.join(dir, f), null, suite));
+    if (f.endsWith('.jsonl') && fresh(path.join(dir, f))) records.push(...readLog(path.join(dir, f), null, suite));
     const sub = path.join(dir, f, 'subagents');
-    for (const a of safeDir(sub).filter(x => x.endsWith('.jsonl'))) {
+    for (const a of safeDir(sub).filter(x => x.endsWith('.jsonl') && fresh(path.join(sub, x)))) {
       let meta = {};
       try { meta = JSON.parse(fs.readFileSync(path.join(sub, a.replace(/\.jsonl$/, '.meta.json')), 'utf8')); } catch { /* no description */ }
       records.push(...readLog(path.join(sub, a), meta.description || a, suite));
@@ -96,7 +99,12 @@ function activeMinutes(records) {
 
 // Where a step's tokens look wasted, with the numbers, so the user can tell thorough from
 // stuck without reading logs.
-function flagsFor(id, step, agents, typical, handoff = 60) {
+// A worker past half again its hand-off point with a context of 200k or more: every
+// later call re-reads that context, and a fresh worker would have cost less.
+const longWorker = (a, handoff) => roleOf({ agent: a.name }) === 'build' && a.calls > 1.5 * handoff && (a.context || 0) >= 200000;
+const HANDOFF_CALLS = 120;
+
+function flagsFor(id, step, agents, typical, handoff = HANDOFF_CALLS) {
   const flags = [];
   const lead = step.roles.lead;
   if (lead && lead.weight >= 0.3 * step.weight && step.leadContext >= 200000) {
@@ -104,7 +112,7 @@ function flagsFor(id, step, agents, typical, handoff = 60) {
   }
   // A long worker isn't waste in itself; one whose context grew while it ran long pays
   // for that context on every later call.
-  for (const a of agents.filter(x => x.where === id && roleOf({ agent: x.name }) === 'build' && x.calls > 90 && (x.context || 0) >= 120000)) {
+  for (const a of agents.filter(x => x.where === id && longWorker(x, handoff))) {
     flags.push(`${a.name.split(' · ')[0]} took ${a.calls} calls with a context of ${Math.round(a.context / 1000)}k at the median; a worker hands off at about ${handoff}, before its context makes every call cost more.`);
   }
   // One whole-suite run per commit: a worker needs about one, a reviewer one per round.
@@ -132,7 +140,7 @@ function measure(plan, records) {
   const result = { planning: bucket(), steps: {}, between: bucket(), byModel: {}, agents: {}, total: 0, records };
   for (const r of records) {
     if (!(r.at >= from)) continue;
-    const named = r.agent && (/\b(S\d+)\b/.exec(r.agent) || [])[1];
+    const named = r.agent && (/\b(S\d+[a-z]?)\b/.exec(r.agent) || [])[1];
     let where;
     if (named && ids.has(named)) where = named;
     else if (r.at < approved) where = 'planning';
@@ -169,8 +177,10 @@ function suiteCommand(plan) {
 const isWholeSuite = (cmd, forms) => forms.some(f => cmd.includes(f)) && !/::|\s-k\s|\s-t\s|--grep|\btests?\/\S+\.\w+|\S+\.(test|spec)\.\w+|test_\w+\.py/.test(cmd);
 
 function costOf(plan, planFile) {
+  planFile = path.resolve(planFile);
   const dir = logsDir(projectRoot(planFile));
-  const r = measure(plan, readAll(dir, suiteCommand(plan)));
+  const m = plan.meta || {};
+  const r = measure(plan, readAll(dir, suiteCommand(plan), Date.parse(m.draftedFrom || m.created || '') || 0));
   const round = n => Math.round(n);
   const tidy = b => ({ weight: round(b.weight), byModel: Object.fromEntries(Object.entries(b.byModel).map(([k, v]) => [k, round(v)])) });
   const agents = Object.values(r.agents).sort((a, b) => b.weight - a.weight).map(({ ctxs, ...a }) => ({ ...a, context: median(ctxs) }));
@@ -181,15 +191,16 @@ function costOf(plan, planFile) {
     return { ...tidy(b), roles, minutes: activeMinutes(b.records), leadContext: median(b.records.filter(x => !x.agent).map(x => x.ctx)) };
   };
   const num = id => Number(String(id).replace(/\D/g, '')) || 0;
-  const steps = Object.fromEntries(Object.entries(r.steps).sort(([a], [b]) => num(a) - num(b)).map(([k, v]) => [k, stepOf(v)]));
+  const steps = Object.fromEntries(Object.entries(r.steps).sort(([a], [b]) => num(a) - num(b) || a.localeCompare(b)).map(([k, v]) => [k, stepOf(v)]));
   const typical = median(Object.values(steps).map(s => s.weight));
   for (const [k, v] of Object.entries(steps)) {
-    const f = flagsFor(k, v, agents, typical, (plan.tuning && plan.tuning.handoffCalls) || 60);
+    const handoff = (plan.tuning && plan.tuning.handoffCalls) || HANDOFF_CALLS;
+    const f = flagsFor(k, v, agents, typical, handoff);
     if (f.length) v.flags = f;
     // What tuning reads: the step's review rounds, its long workers, its repeated suite runs.
     const own = agents.filter(a => a.where === k);
     v.reviews = own.filter(a => roleOf({ agent: a.name }) === 'review').length;
-    const long = own.filter(a => roleOf({ agent: a.name }) === 'build' && a.calls > 90 && (a.context || 0) >= 120000);
+    const long = own.filter(a => longWorker(a, handoff));
     if (long.length) v.longWorkers = long.map(a => ({ name: a.name, calls: a.calls, context: round(a.context) }));
     const runs = role => Math.max(0, ...own.filter(a => roleOf({ agent: a.name }) === role).map(a => a.suiteRuns || 0));
     v.suiteRuns = { build: runs('build'), review: runs('review') };
@@ -203,7 +214,7 @@ function costOf(plan, planFile) {
   const leadWeight = leadAll.reduce((a, x) => a + x.weight, 0);
   const flags = [];
   if (r.total && between.weight > 0.2 * r.total) {
-    flags.push(`${Math.round(100 * between.weight / r.total)}% (${compact(between.weight)}) fell between steps${between.roles.lead ? `, ${compact(between.roles.lead.weight)} of it this session coordinating over ${between.roles.lead.calls} actions` : ''}.`);
+    flags.push(`${Math.round(100 * between.weight / r.total)}% (${compact(between.weight)}) belonged to no one step (work between steps, the finish review, and this session's own work while steps ran side by side)${between.roles.lead ? `, ${compact(between.roles.lead.weight)} of it this session coordinating over ${between.roles.lead.calls} actions` : ''}.`);
   }
   const leadCtx = median(leadAll.map(x => x.ctx));
   if (leadAll.length >= 20 && leadCtx >= 200000) {

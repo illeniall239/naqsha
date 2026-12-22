@@ -172,4 +172,45 @@ test('a step\'s proof is served from evidence/, and recordings stay out of git',
   const ignore = fs.readFileSync(path.join(dir, '.gitignore'), 'utf8');
   assert.match(ignore, /^evidence\/\*\*\/\*\.mp4$/m);
   assert.match(ignore, /^server\.json$/m);
+  assert.match(ignore, /^shots\/$/m, 'a design\'s shots are made again from plan.js');
+});
+
+test('wait records each answer in plan.js as the user chose it, and the page hears whether anyone waits', async t => {
+  const dir = planDir(t);
+  fs.writeFileSync(path.join(dir, 'plan.js'), `window.NAQSHA = ${JSON.stringify({
+    meta: { slug: 'x' }, changelog: [],
+    questions: [{ id: 'Q1', status: 'open', options: ['One', 'Three'] }, { id: 'Q2', status: 'answered', answer: { choice: ['A'] } }],
+    decisions: [{ id: 'D1', status: 'open', recommendation: 'Postmark' }, { id: 'D2', status: 'open' }, { id: 'D3', status: 'open', recommendation: 'X' }],
+  })};\n`);
+  const base = new URL(start(dir).url);
+  assert.equal((await (await post(base, { message: 'nobody is waiting' })).json()).waiting, false);
+  fs.rmSync(path.join(dir, 'inbox'), { recursive: true });
+
+  const waiter = spawn('node', [SERVE, 'wait', dir], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  waiter.stdout.on('data', c => { out += c; });
+  const exited = new Promise(r => waiter.on('exit', r));
+  for (let i = 0; i < 100 && !fs.existsSync(path.join(dir, 'inbox', 'wait.pid')); i++) await new Promise(r => setTimeout(r, 50));
+  const r = await post(base, { answers: [
+    { id: 'Q1', choice: ['Three'], text: '', note: '' },
+    { id: 'Q2', choice: ['B'], text: '', note: '' },
+    { id: 'D1', choice: ['Postmark'], text: '', note: 'cheap enough' },
+    { id: 'D2', choice: [], text: '', note: 'which is cheaper?' },
+    { id: 'D3', choice: ['X'], text: 'my own way', note: '' },
+  ] });
+  assert.equal((await r.json()).waiting, true);
+  assert.equal(await exited, 0);
+  const [sent] = JSON.parse(out);
+  assert.deepEqual(sent.recorded, ['Q1', 'D1', 'D3']);
+  assert.deepEqual(sent.notRecorded.map(n => n.id), ['Q2', 'D2']);
+  assert.match(sent.notRecorded[0].why, /already answered/);
+  assert.match(sent.notRecorded[1].why, /only a note/);
+  const plan = require('../scripts/plan-file.js').readPlan(path.join(dir, 'plan.js'));
+  assert.deepEqual(plan.questions[0], { id: 'Q1', status: 'answered', options: ['One', 'Three'], answer: { choice: ['Three'], text: '', note: '' } });
+  assert.deepEqual(plan.questions[1].answer, { choice: ['A'] }, 'an answered question is never changed');
+  assert.deepEqual([plan.decisions[0].choice, plan.decisions[0].decidedBy, plan.decisions[0].note], ['Postmark', 'user accepted recommendation', 'cheap enough']);
+  assert.equal(plan.decisions[1].status, 'open');
+  assert.deepEqual([plan.decisions[2].choice, plan.decisions[2].decidedBy], ['my own way', 'user'], 'their own words win over a picked option');
+  assert.match(plan.changelog[0].change, /Answered on the page: Q1, D1, D3/);
+  assert.equal(fs.existsSync(path.join(dir, 'inbox', 'wait.pid')), false, 'wait forgets itself when it exits');
 });

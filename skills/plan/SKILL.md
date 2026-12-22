@@ -10,7 +10,7 @@ disable-model-invocation: true
 The user drives and decides; you research, recommend, and later write the code.
 You are planning, not building. The deliverable is a plan the user understands, has steered
 decision by decision, and can hold the build to. A hook locks every project file outside
-the plans folder until the user types `/naqsha:approve`. If you need to try code to answer a
+the plans folder until the user approves the plan by typing `/naqsha:build`. If you need to try code to answer a
 question, do it in the scratchpad.
 
 The request: $ARGUMENTS
@@ -84,10 +84,10 @@ as layered: no pass-throughs, and no seams with only one side.
   | Prior art | 2 or 3 implementations | 3 to 5 | as many as hold up |
   | Question rounds | one, where possible | as many as needed | as many as needed |
   | Independent review | steps that build a threat mitigation | those, plus data or API changes, concurrency or caching, and hot paths | every step |
-  | Review depth | at most 2 rounds; reruns the step's own checks | at most 2 rounds; reruns the step's own checks | up to 3 rounds; reruns everything, the whole suite each round |
+  | Review depth | one round; reruns the attack tests, takes the worker's results at the same commit | the same as light | up to 3 rounds; reruns everything, the whole suite each round |
   | Device and browser suites | the step's own tests, one target; all every third step and at the finish | the same as light | the whole suite on every target, every step |
-  | Running the app | baseline and finish | after each user-facing step | after each user-facing step |
-  | Crew mode | not offered | offered | offered |
+  | Running the app | baseline and finish | baseline, every third user-facing step, and the finish | after each user-facing step |
+  | Crew mode | not offered | offered, two steps at once | offered, two steps at once |
   | Steps in one plan | at most 4 | at most 8 | at most 12 |
 
 - The hook's message above names the plans folder, written `<plans>` below. It is `docs/plans`
@@ -135,14 +135,24 @@ answers them together, with room for notes, instead of a few at a time in the te
    Keep one `wait` running at a time.
 4. It prints a list of what the user sent: `answers` (`id`, the options they picked in
    `choice`, their own words in `text`, and a `note`), section `comments`, and a `message`.
-   Treat it exactly as if they had typed it to you: record each answer in the plan, act on
-   comments and the message, and say in chat what you changed.
-5. If `wait` exits with "Nothing sent yet", tell the user the page is still there and that
-   they can say "sent" once they've sent, then stop. Don't restart `wait` on your own: an
-   unattended loop wakes you every two hours for nothing. When they say "sent", run `wait`
-   again; it returns at once with anything already sent.
+   Each answer is already recorded in `plan.js`, exactly as they gave it: a question
+   `answered`, a decision `decided` with its `choice`, `decidedBy` and `note`. `recorded`
+   lists those. Treat the rest as if they had typed it to you: carry each answer into the
+   sections it affects, act on comments and the message, handle each `notRecorded` item
+   (its `why` says what it needs), and say in chat what you changed. Don't record those
+   answers again: re-read `plan.js` before you edit it.
+5. If `wait` exits with "Nothing sent yet", tell the user the page is still there, then
+   stop. Don't restart `wait`, even when they say they've sent: an unattended loop wakes you
+   every two hours for nothing, and what they send arrives without it. Anything they send later still reaches you: the hook hands it to you, recorded
+   the same way, with their next message, or when your turn ends if you're working. The
+   page tells them when nobody is waiting.
 
-The user may answer in the terminal instead. That counts the same. If they would rather not
+The user may answer in the terminal instead. That counts the same. When they say to take
+your recommendations ("use recommended", "go with your picks"), run
+`node "${CLAUDE_PLUGIN_ROOT}/scripts/plan-tool.js" recommend <plans>/<slug>/plan.js`: each
+open item with a recommendation takes it, and it names what's still open. Only when they
+say so. `/naqsha:build` written inside a sentence doesn't run: do the rest of what they
+asked, run the check, and tell them to send `/naqsha:build` on its own. If they would rather not
 use the page, or it can't be used, ask with AskUserQuestion: up to 4 questions per call, your
 recommendation first and marked "(Recommended)", the trade-off in each option's description.
 
@@ -192,7 +202,9 @@ In a large codebase, explore with a subagent (the Explore type where available, 
 `model: "haiku"`) and have it return conclusions with `file:line` references rather than
 file contents. Read the few files the design depends on yourself.
 
-New app: check what's in the directory. `context` is `na`.
+New app: check what's in the directory. `context` is `na`. The app is built in this
+project folder, the one naqsha locked, not in a new folder beside it, unless the user
+asks for another place.
 
 ## 3. Interview the user
 
@@ -442,9 +454,10 @@ when the plan has a user interface.
 
 Put the open decisions to the user on the page (see "Asking on the page"), along with any
 questions still open. Each shows its options with pros and cons, your recommendation and
-why. For each answer, set `choice` to the option they picked, or to their own words if they
-wrote something else, `decidedBy` to `user accepted recommendation` if they picked yours
-and `user` otherwise, the note in `note`, and `status` to `decided`.
+why. An answer sent from the page is recorded for you. One given in the terminal you
+record the same way: `choice` the option they picked, or their own words if they wrote
+something else, `decidedBy` `user accepted recommendation` if they picked yours and `user`
+otherwise, the note in `note`, and `status` `decided`.
 When a choice differs from your recommendation, update every section it affects. When the
 user asks for something you think is a mistake, say why once, plainly, with evidence. Then
 plan what they chose.
@@ -476,9 +489,9 @@ Reread the whole plan as a skeptical staff engineer who has to sign off on it:
 
 Fix what you find. Add a changelog entry. Then run the approval hook's own check:
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/plan-tool.js" check <plan>/plan.js`. Fix every gap it
-lists that is yours, and run it again until it says Ready, so the user's `/naqsha:approve`
+lists that is yours, and run it again until it says Ready, so the user's `/naqsha:build`
 goes through the first time. Then tell the user, in a few lines, what to review on the page,
-that they can comment on any section there and send it, and that `/naqsha:approve` locks the
+that they can comment on any section there and send it, and that `/naqsha:build` approves the
 plan and starts the build. If the check still lists a question or decision only they can
 answer, name it instead, and say approval follows once it's answered. Start a `wait` in the
 background so their comments reach you. Approval is that command, not a chat reply and not

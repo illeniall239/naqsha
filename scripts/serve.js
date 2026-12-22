@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // naqsha page server: serves a plan's page on localhost so the user can
 // answer its questions and comment on it, and hands what they send to Claude.
-// Approval never goes through here. It stays the /naqsha:approve command,
+// Approval never goes through here. It stays the /naqsha:build command,
 // which Claude can't send; anything this server accepts, Claude could fake.
 //
 //   serve.js start <plan-dir> [--open]   start (or reuse) the server, print its URL
@@ -14,6 +14,7 @@ const http = require('http');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+const inbox = require('./inbox.js');
 
 const SERVER_FILE = 'server.json';
 const INBOX = 'inbox';
@@ -108,10 +109,11 @@ function receive(req, res, dir) {
       comments: list(body.comments).map(c => ({ section: c.section, text: c.text })),
       message: body.message || '',
     };
-    const inbox = path.join(dir, INBOX);
-    fs.mkdirSync(inbox, { recursive: true });
-    writeJson(path.join(inbox, `${Date.now()}-${crypto.randomBytes(3).toString('hex')}.json`), entry);
-    send(res, 200, JSON.stringify({ ok: true }), 'application/json');
+    const box = path.join(dir, INBOX);
+    fs.mkdirSync(box, { recursive: true });
+    writeJson(path.join(box, `${Date.now()}-${crypto.randomBytes(3).toString('hex')}.json`), entry);
+    // Whether Claude is waiting on the page now, so the page can say what happens next.
+    send(res, 200, JSON.stringify({ ok: true, waiting: waitingFor(dir) }), 'application/json');
   });
 }
 
@@ -211,21 +213,25 @@ async function start(dir, { open = false } = {}) {
   return { url, started };
 }
 
-// Prints everything the user sent, oldest first, and clears the inbox.
+const waitingFor = dir => inbox.waiting(dir);
+
+// Prints everything the user sent, oldest first, and clears the inbox. Answers are
+// recorded in plan.js as they're collected; each submission says which.
 async function wait(dir, minutes) {
   await start(dir);
-  const inbox = path.join(dir, INBOX);
+  inbox.markWaiting(dir);
+  const done = () => inbox.unmarkWaiting(dir);
+  process.on('exit', done);
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { done(); process.exit(130); });
   const deadline = Date.now() + minutes * 60000;
   // For naqsha's progress row above the prompt: a bar to when the wait gives up.
   // On stderr, so what's printed on stdout stays the answers alone.
   process.stderr.write(`@naqsha-progress ${JSON.stringify({ stage: 'Waiting for your answers on the page', deadline })}\n`);
   let checked = Date.now();
   for (;;) {
-    const files = safeReaddir(inbox).filter(f => f.endsWith('.json')).sort();
-    if (files.length) {
-      const sent = files.map(f => readJson(path.join(inbox, f))).filter(Boolean);
-      for (const f of files) fs.rmSync(path.join(inbox, f), { force: true });
-      return sent;
+    if (inbox.pending(dir)) {
+      const sent = inbox.collect(dir);
+      if (sent.length) return sent;
     }
     if (Date.now() > deadline) return null;
     // A closed tab lets the server idle out; bring it back for when they return.
@@ -254,8 +260,9 @@ function alive(info, dir) {
 
 // The plan folder is committed; the server's key and the inbox are not.
 // The server's files stay out of git, and so do recordings (screenshots of a
-// step's proof are small and kept).
-const IGNORED = [SERVER_FILE, `${INBOX}/`, 'evidence/**/*.mp4', 'evidence/**/*.webm'];
+// step's proof are small and kept) and a design's shots, which design-shots.mjs
+// makes again from plan.js.
+const IGNORED = [SERVER_FILE, `${INBOX}/`, 'evidence/**/*.mp4', 'evidence/**/*.webm', 'shots/'];
 function ignoreServerFiles(dir) {
   const f = path.join(dir, '.gitignore');
   let text = '';
@@ -282,10 +289,6 @@ function writeJson(file, data) {
 
 function readJson(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
-}
-
-function safeReaddir(dir) {
-  try { return fs.readdirSync(dir); } catch { return []; }
 }
 
 function list(x) {
@@ -322,7 +325,7 @@ async function main(argv) {
     const i = rest.indexOf('--minutes');
     const sent = await wait(dir, i >= 0 ? Number(rest[i + 1]) || WAIT_MINUTES : WAIT_MINUTES);
     if (!sent) {
-      console.log('Nothing sent yet. The page keeps anything the user sends. Tell the user, and run wait again only when they say they have sent; never in a loop.');
+      console.log('Nothing sent yet. The page keeps anything the user sends, and the hook hands it to you with their next message, or at the end of your turn if you are working. Tell the user the page is still there, and don\'t run wait again in a loop.');
       process.exitCode = 2;
     } else {
       console.log(JSON.stringify(sent, null, 2));

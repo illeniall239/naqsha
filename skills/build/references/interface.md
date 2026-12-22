@@ -14,9 +14,8 @@ it stays clean: precise alignment, nothing that doesn't earn its place, and fast
 typical, interchangeable interface is a failure even when it works. Plain is a choice the
 user makes, never the fallback.
 
-These rules build on Anthropic's frontend-design skill, Vercel's Web Interface Guidelines,
-Paul Bakaus's Impeccable and Taste Skill, held to WCAG 2.2 AA and Core Web Vitals. A design
-approved with `/naqsha:design` wins over any of them: its tokens, screens and previews are
+These rules are held to WCAG 2.2 AA and Core Web Vitals. A design approved with
+`/naqsha:design` wins over any of them: its tokens, screens and previews are
 the spec. Where the user's brief asks for something these rules call a default, the brief
 wins.
 

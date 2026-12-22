@@ -26,7 +26,7 @@ function context(planFile, id) {
   if (!/^[a-z0-9][a-z0-9-]*$/i.test(slug)) throw new Error(`plan slug "${slug}" can't name a branch`);
   const step = id ? (plan.steps || []).find(s => s.id === id) : null;
   if (id && !step) throw new Error(`no step ${id}`);
-  if (id && !/^[A-Z]\d{1,4}$/.test(id)) throw new Error(`step id "${id}" can't name a branch`);
+  if (id && !/^S\d{1,4}[a-z]?$/.test(id)) throw new Error(`step id "${id}" can't name a branch`);
   return {
     plan, step, root, slug,
     // Where the plans folder sits in the repository, from git itself: comparing folder

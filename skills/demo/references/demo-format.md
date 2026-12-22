@@ -3,7 +3,7 @@
 A demo lives in `<plans>/demos/<slug>/plan.js`, in the same `window.NAQSHA = <JSON>;`
 format as a plan, so the page renders it with its own tabs (Storylines, Storyboard,
 Choices, Video). It is not a plan to approve or build: there's no lock and no
-`/naqsha:approve`. `questions` (with `phase`), `decisions` (options with `preview`, `video`
+approval by `/naqsha:build`. `questions` (with `phase`), `decisions` (options with `preview`, `video`
 or `storyline`) and `changelog` follow
 `${CLAUDE_PLUGIN_ROOT}/skills/plan/references/plan-format.md`.
 

@@ -3,6 +3,58 @@
 Each release is one commit, `naqsha X.Y.Z: ...`, with the version in
 `.claude-plugin/plugin.json`. Update with `claude plugin update naqsha@naqsha`.
 
+## 0.22.0 (2026-12-22)
+
+One command from plan to build, answers from the page that always reach Claude, and a
+build that says how long is left and calls you when it needs you.
+
+- **`/naqsha:build` approves.** On a draft it runs the approval checks, unlocks the
+  project and starts the build; typed again later, it resumes. `/naqsha:approve` is gone.
+  Only you can approve: Claude can't run `/naqsha:build` through the Skill tool while a
+  plan is drafted, or through `claude` from Bash, and the command written inside a
+  sentence approves nothing (Claude is told, and says to send it on its own).
+- **Page answers always arrive.** A send with no `wait` collecting it used to sit in the
+  plan's inbox while the page said it was sent. Now the hook hands it to Claude with your
+  next message, or at the end of the turn, and the page says when nobody is waiting.
+  Answers are recorded in `plan.js` as they're collected (questions answered, decisions
+  decided, with a changelog entry), not left to Claude to copy. Options written as objects
+  no longer send "[object Object]", decision options written as text no longer send an
+  empty choice, unsent answers aren't dropped while Claude rewrites the plan, and two plans
+  with the same name keep their drafts apart.
+- **"Use the recommendations".** `plan-tool.js recommend` takes the recommendation for each
+  open question and decision that has one, when you say so, and names what's still open.
+- **Faster builds, same checks.** Crew mode builds two steps at once by default. At light
+  and standard, review is one round: the reviewer takes the worker's results at the same
+  commit, and only a security fix goes back to it. The app is walked every third
+  user-facing step at standard (every one at thorough, the finish always), and slow device
+  suites run whole every third step that touches them. Workers hand off at about 120
+  calls.
+- **Time left, measured.** Once two steps are done, the progress row shows the time left
+  ("~2–4 h left"), from this build's own step times, and `plan-tool.js status` explains it.
+  At the finish, `plan-tool.js cost` compares the build's step times with your earlier
+  builds in the project at the same effort.
+- **Notifications.** A desktop notification when Claude needs you during a plan or a build:
+  a permission, a question, or a turn that ended waiting on you. Not while a worker, monitor
+  or wake-up still runs. Over SSH it goes through the terminal. `"notify": false` in
+  `.claude/naqsha.json` turns it off; `NAQSHA_NOTIFY_COMMAND` sends it to a command of yours.
+- **Only the code a step needs.** Each step's working set says it: what isn't needed is left
+  out, what exists is reused, and what is written stays plain, complete and modular, with
+  the tests and safety work never cut. Review flags unneeded code as non-blocking.
+- **Clearer for Claude.** The build no longer stops itself after an approval or a
+  compaction (it now knows each message the hook starts a build with). Crew workers aren't
+  told to run the app their brief forbids; review, walk and naming lines say whose job they
+  are; scope findings say which block; and `wait`, the plan, review and learn skills agree
+  that later sends arrive through the hook.
+- **Smaller fixes.** A design's `shots/` no longer blocks `/naqsha:plan`; a plan without
+  `context` is refused at approval; the hook says when the last plan is already built;
+  JSON can be `plan-tool.js`'s last argument instead of stdin; a missing step or a plan path
+  inside a crew worktree gets a plain error; the coordinator can checkpoint between steps,
+  and gets that back after a compaction; cost reads only the plan's own logs, counts split
+  steps (`S5b`), and resolves relative paths.
+- **CI runs the progress-row tests** (`claude plugin test .`) on Ubuntu and Windows.
+- The README's credits section and the source credits in the build and design references
+  are removed.
+
 ## 0.21.0 (2026-11-26)
 
 Mistakes are made impossible instead of written down, and steps are reviewed by their

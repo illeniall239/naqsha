@@ -14,10 +14,9 @@ page you can see, you make every decision, and no code is written until you appr
 1. **Plan.** `/naqsha:plan <what to build>`. Claude asks you questions, reads your
    codebase, researches how it's usually done, and writes a plan as a local webpage. You
    answer each decision on the page. Your project files stay locked while you plan.
-2. **Approve.** `/naqsha:approve`. Only you can type it. It checks the plan is complete,
-   then unlocks the project.
-3. **Build.** `/naqsha:build`. Claude builds the plan step by step, tests first, and asks
-   you before changing the plan.
+2. **Build.** `/naqsha:build`. Only you can type it. On a draft it is your approval: it
+   checks the plan is complete, unlocks the project, and Claude builds the plan step by
+   step, tests first, asking you before changing the plan. Typed again later, it resumes.
 
 It works for a new app or for a feature in an existing codebase.
 
@@ -27,8 +26,7 @@ It works for a new app or for a feature in an existing codebase.
 |---------|--------------|
 | `/naqsha:plan <request>` | Start or resume a plan. Locks project files until approved. |
 | `/naqsha:design <what to design>` | Design the interface, with live previews and visual options to choose from. |
-| `/naqsha:approve` | Approve the plan and unlock the project. Only you can run it. |
-| `/naqsha:build` | Build the approved plan, or resume building it. |
+| `/naqsha:build` | Approve the draft and build it, or resume building. Only you can run it. |
 | `/naqsha:review [area]` | Review an existing codebase: a map of it, and ranked findings that can become plans. |
 | `/naqsha:learn [topic]` | Learn what was built and why, on a page and in chat. |
 | `/naqsha:demo <what it's for>` | Make a demo video of your app: pick a storyline, Claude records the real app and directs the film. |
@@ -79,18 +77,30 @@ bar. It works best on Opus.
 
 The effort you pick at the start sets how long the build takes. It caps the steps in one
 plan (light 4, standard 8, thorough 12); a bigger request is split into milestones, each
-its own plan, the first one usable end to end. **Standard** is the balance: it reviews the risky steps, at most twice, and runs slow device and browser
-suites in full every few steps rather than every step. **Thorough** reviews every step
-and reruns everything each time. At every effort the security rules, test-first and the
-finish review are the same. A build runs through by default, stopping only for what's
-yours to decide, and starts the next step while the last one is in review.
+its own plan, the first one usable end to end. **Standard** is the balance: it reviews the
+risky steps in one round, reusing the checks the builder already ran at that commit, walks
+the running app every third user-facing step, and runs slow device and browser suites in
+full every few steps rather than every step. **Thorough** reviews every step, walks the
+app after each user-facing one and reruns everything each time. At every effort the
+security rules, test-first and the finish review are the same. A build runs through by
+default, stopping only for what's yours to decide. In crew mode it builds two steps at
+once when they share no files, and starts the next step while the last one is in review.
 
 While it builds, the progress row above the prompt shows each step's active time, split
 into building, review, device checks and Claude's own work, as measured, never
 estimated. If a step passes the step limit (2 hours of active work; set
 `"stepLimitMinutes"` in `.claude/naqsha.json`, 0 for off), the row asks you what to do,
 with buttons: keep going, end the review after this round, or move the rest to a later
-step.
+step. Once two steps are done, the row also shows the time left ("~2–4 h left"), worked
+out from how long this build's own steps took. At the end the build compares its step times
+with your earlier builds in the project at the same effort.
+
+When Claude needs you during a plan or a build (a question, a permission, or a turn that
+ended waiting on you), you get a desktop notification. A turn that ends while a worker
+or a monitor still runs doesn't notify you, since Claude goes on when that reports. Over
+SSH the notification goes through your terminal instead. Set `"notify": false` in
+`.claude/naqsha.json` to turn it off, or `NAQSHA_NOTIFY_COMMAND` to a command of your own
+(it gets the title and the text) to send it elsewhere, such as your phone.
 
 ## What it does in your project
 
@@ -154,14 +164,6 @@ GitHub, and sends a script to a voice provider only if you choose one and say ye
 Issues and pull requests are welcome; [CONTRIBUTING.md](CONTRIBUTING.md) has the setup
 and the conventions. Report security issues privately, as [SECURITY.md](SECURITY.md)
 says. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
-
-## Credits
-
-The demo and design skills learn from HeyGen's
-[HyperFrames](https://github.com/heygen-com/hyperframes) skills and Paul Bakaus's
-[Impeccable](https://github.com/pbakaus/impeccable) (both Apache 2.0), and from
-Anthropic's work on frontend design. The interface rules also draw on Vercel's Web
-Interface Guidelines. Their ideas are restated in naqsha's own words; no code is copied.
 
 ## License
 

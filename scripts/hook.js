@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // naqsha hook: keeps project files unchanged while a plan is drafted, until
-// the user approves it with /naqsha:approve.
+// the user approves it with /naqsha:build.
 //
 // State lives in <project>/.naqsha/state.json and is written only by this
 // script, from commands the user typed. Claude's tools may never touch it.
@@ -10,7 +10,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawn } = require('child_process');
 const { readPlan, tryReadPlan, writePlan } = require('./plan-file.js');
 
 const DEFAULT_PLANS_DIR = 'docs/plans';
@@ -26,14 +26,16 @@ const PUBLISHED_DOCS = [
 const STATE_DIR = '.naqsha';
 const FILE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 // `claude` in command position (start of a line or after ; & | ( or $( ),
-// optionally behind env, npx or exec, with the approve command later on the same line.
-const RUNS_APPROVE = /(^|[;&|(\n`]|\$\()\s*(?:(?:env|exec|npx|command)\s+(?:\S+=\S*\s+)*)?(?:\S*\/)?claude\b[^\n;&|]*naqsha:approve/;
+// optionally behind env, npx or exec, with /naqsha:build (which approves a draft) later on
+// the same line.
+const RUNS_APPROVE = /(^|[;&|(\n`]|\$\()\s*(?:(?:env|exec|npx|command)\s+(?:\S+=\S*\s+)*)?(?:\S*\/)?claude\b[^\n;&|]*naqsha:build/;
 const WALK_SKIP = new Set(['.git', 'node_modules', STATE_DIR]);
 const WALK_LIMIT = 20000;
 // Claude Code writes this when the user allows a command, mid-turn.
 const CLAUDE_LOCAL_SETTINGS = '.claude/settings.local.json';
-// What a plan folder holds: the page, the plan, and the page server's files.
-const PLAN_FILES = new Set(['index.html', 'plan.js', 'guide.js', 'review.js', '.gitignore', 'server.json', 'inbox', 'evidence']);
+// What a plan folder holds: the page, the plan, the page server's files, a build
+// step's proof, and a design's screenshots (design-shots.mjs).
+const PLAN_FILES = new Set(['index.html', 'plan.js', 'guide.js', 'review.js', '.gitignore', 'server.json', 'inbox', 'evidence', 'shots']);
 // Written by /naqsha:review, read first by every later plan, guide and review.
 const CODEBASE_MAP = 'CODEBASE.md';
 // /naqsha:demo's folders, inside the plans folder.
@@ -71,6 +73,7 @@ function main(input) {
     case 'SessionStart': return onSessionStart(ctx);
     case 'Stop': return onStop(ctx);
     case 'PreCompact': return onPreCompact(ctx);
+    case 'Notification': return onNotification(ctx);
   }
 }
 
@@ -81,7 +84,6 @@ function onCommand(ctx) {
   const args = String(ctx.input.command_args || '').trim();
   if (name === 'plan') return startDrafting(ctx);
   if (name === 'design') return startDrafting(ctx, 'design');
-  if (name === 'approve') return approve(ctx, args);
   if (name === 'build') return startBuild(ctx, args);
   if (name === 'learn') return context('UserPromptExpansion', learnContext(ctx));
   if (name === 'review') return context('UserPromptExpansion', reviewContext(ctx));
@@ -92,7 +94,7 @@ function onCommand(ctx) {
 // /naqsha:demo changes no project code: it needs its folder, the demos already
 // made, the product's design to stay on-brand, and how to run the app to record it.
 function demoContext(ctx) {
-  const plansDir = ctx.state ? ctx.plansDir : posix(path.normalize(String(choosePlansDir(ctx.root).dir)));
+  const plansDir = plansDirOf(ctx);
   const base = path.join(ctx.root, plansDir, DEMOS);
   const demos = safeReaddir(base).map(d => {
     const p = tryReadPlan(path.join(base, d, 'plan.js'));
@@ -131,7 +133,7 @@ function mapNote(ctx, plansDir) {
 // /naqsha:review is read-only on the code: it writes a map and a report in the
 // plans folder. It needs the folder for this review and what earlier reviews found.
 function reviewContext(ctx) {
-  const plansDir = ctx.state ? ctx.plansDir : posix(path.normalize(String(choosePlansDir(ctx.root).dir)));
+  const plansDir = plansDirOf(ctx);
   const base = path.join(ctx.root, plansDir, 'reviews');
   const earlier = safeReaddir(base).map(d => {
     const r = tryReadData(path.join(base, d, 'review.js'), 'NAQSHA_REVIEW');
@@ -155,7 +157,7 @@ function reviewContext(ctx) {
 // /naqsha:learn changes nothing; it only needs to know where plans and
 // guides live and which plans there are, so Claude doesn't have to guess.
 function learnContext(ctx) {
-  const plansDir = ctx.state ? ctx.plansDir : posix(path.normalize(String(choosePlansDir(ctx.root).dir)));
+  const plansDir = plansDirOf(ctx);
   const plans = plansIn(ctx, plansDir);
   const list = plans.length
     ? plans.map(p => `${p.d} (${p.status}, ${p.done}/${p.steps} steps done)`).join('; ')
@@ -184,10 +186,11 @@ function plansIn(ctx, plansDir) {
 // where this project stands, so the help ends with what to type next.
 function helpContext(ctx) {
   const s = ctx.state;
-  const plansDir = s ? ctx.plansDir : posix(path.normalize(String(choosePlansDir(ctx.root).dir)));
+  const plansDir = plansDirOf(ctx);
   const plans = plansIn(ctx, plansDir);
   const now = !s ? 'nothing is being planned or built'
-    : s.phase === 'drafting' ? 'a plan or design is being drafted, so project files are locked until the user runs /naqsha:approve'
+    : s.phase === 'drafting' ? 'a plan or design is being drafted, so project files are locked until the user approves the plan with /naqsha:build'
+    : finished(ctx, s.plan) ? `the last plan, ${s.plan}, is built and done; nothing is in progress`
     : `${s.plan} is approved and being built (/naqsha:build resumes it)`;
   const list = plans.map(p => `${p.d}: ${p.kind}, ${p.status}, ${p.done}/${p.steps} steps done${p.cost ? `, cost so far ${Math.round(p.cost / 1e5) / 10}M weighted tokens` : ''}`);
   const reviews = safeReaddir(path.join(ctx.root, plansDir, 'reviews')).length;
@@ -224,7 +227,7 @@ function startDrafting(ctx, kind = 'plan') {
     blamed: {},
   });
   let msg = `Naqsha: ${kind === 'design' ? 'design' : 'planning'} phase. ${kind === 'design' ? 'Designs' : 'Plans'} go in ${plansDir}/<slug>/${where.why ? ` (${where.why})` : ''}. ` +
-    `Files outside ${plansDir}/ are locked until the user runs /naqsha:approve.`;
+    `Files outside ${plansDir}/ are locked until the user approves the plan with /naqsha:build.`;
   if (paused) msg += ` ${resumeHint(paused)}`;
   const map = mapNote(ctx, plansDir);
   if (map) msg += ` ${map}`;
@@ -242,6 +245,11 @@ function ensureAutoCompact(ctx) {
     const r = require('./plan-tool.js').autoCompactAt(ctx.root, true);
     return r.changed ? ' Naqsha turned on auto-compaction for this project: from the next session, Claude Code compacts here at about 300k tokens instead of near the model\'s limit, where every action re-reads the whole history (.claude/settings.local.json, this machine only, kept out of git). Tell the user in one line, and that asking to turn it off undoes it (plan-tool.js set-meta with {"autoCompact": "off"}).' : '';
   } catch { return ''; }
+}
+
+// The plans folder: the one in the state, or where a plan would go now.
+function plansDirOf(ctx) {
+  return ctx.state ? ctx.plansDir : posix(path.normalize(String(choosePlansDir(ctx.root).dir)));
 }
 
 // The user's setting wins. Otherwise docs/plans, unless docs/ looks like it
@@ -293,13 +301,18 @@ function unfinished(ctx, rel) {
   return !!plan && plan.meta.status !== 'done';
 }
 
+function finished(ctx, rel) {
+  const plan = tryReadPlan(path.join(ctx.root, rel, 'plan.js'));
+  return !!plan && plan.meta.status === 'done';
+}
+
 function resumeHint(rel) {
   return `The approved plan ${rel} is paused, not finished. The user resumes it with /naqsha:build ${path.basename(rel)}.`;
 }
 
 // A refusal goes to Claude as well as the user: blocking the command would show the user an
 // error that only Claude can act on, and leave them to paste it back. Nothing is approved
-// and nothing unlocks; the user runs /naqsha:approve again once it's fixed.
+// and nothing unlocks; the user sends /naqsha:build again once it's fixed.
 const notApproved = msg => context('UserPromptExpansion', `Naqsha: NOT approved; nothing was unlocked. ${msg}`);
 
 function approve(ctx, slug) {
@@ -310,7 +323,7 @@ function approve(ctx, slug) {
   if (!planFile) {
     return notApproved(slug
       ? `There is no draft plan at ${path.posix.join(ctx.plansDir, slug, 'plan.js')}.`
-      : `No draft plan was found under ${ctx.plansDir}/. The user names it: /naqsha:approve <folder>.`);
+      : `No draft plan was found under ${ctx.plansDir}/. The user names it: /naqsha:build <folder>.`);
   }
   const rel = posix(path.relative(ctx.root, path.dirname(planFile)));
   let plan, problems;
@@ -318,10 +331,10 @@ function approve(ctx, slug) {
     plan = readPlan(planFile);
     problems = checkPlan(plan);
   } catch (e) {
-    return notApproved(`${rel}/plan.js could not be read (${e.message}). Fix the file, check it, and ask the user to run /naqsha:approve again.`);
+    return notApproved(`${rel}/plan.js could not be read (${e.message}). Fix the file, check it, and ask the user to send /naqsha:build again.`);
   }
   if (problems.length) {
-    return notApproved(`${rel} still has:\n- ${problems.join('\n- ')}\nFix what is yours to fix, check it with plan-tool.js check, and ask the user to run /naqsha:approve again; name any question or decision that only they can answer.`);
+    return notApproved(`${rel} still has:\n- ${problems.join('\n- ')}\nFix what is yours to fix, check it with plan-tool.js check, and ask the user to send /naqsha:build again; name any question or decision that only they can answer.`);
   }
 
   const now = new Date().toISOString();
@@ -339,16 +352,25 @@ function approve(ctx, slug) {
 
 // Builds the plan approved last, or the approved plan the user names, such
 // as one paused when a newer plan was started.
+// While a plan is drafted, /naqsha:build is the approval: the plan is checked, approved,
+// and the build starts. One command from draft to building.
 function startBuild(ctx, slug) {
   const s = ctx.state;
   if (s && s.phase === 'drafting') {
-    return block(`A plan is being drafted, so project files are locked. Approve it with /naqsha:approve first, or delete ${STATE_DIR}/ to stop planning.`);
+    // A named plan that is already approved (one paused for this draft) waits its turn.
+    if (slug && !findPlan(ctx.root, ctx.plansDir, slug, ['draft']) && findPlan(ctx.root, ctx.plansDir, slug, ['approved', 'building'])) {
+      return block(`A plan is being drafted, so project files are locked. Send /naqsha:build to approve and build the draft first, or delete ${STATE_DIR}/ to stop planning; then /naqsha:build ${slug} resumes ${slug}.`);
+    }
+    return approve(ctx, slug);
   }
   if (!slug) {
+    if (s && s.phase === 'approved' && finished(ctx, s.plan)) {
+      return block(`The last approved plan, ${s.plan}, is already built and done. Start the next one with /naqsha:plan, or name another approved plan: /naqsha:build <folder>.`);
+    }
     if (s && s.phase === 'approved') return context('UserPromptExpansion', `Naqsha: building the approved plan in ${s.plan}/plan.js.`);
-    return block('No approved plan to build. Draft one with /naqsha:plan and approve it with /naqsha:approve, or name an approved plan: /naqsha:build <folder>.');
+    return block('No plan to build. Draft one with /naqsha:plan, then /naqsha:build approves and builds it; or name an approved plan: /naqsha:build <folder>.');
   }
-  const plansDir = s ? ctx.plansDir : posix(path.normalize(String(choosePlansDir(ctx.root).dir)));
+  const plansDir = plansDirOf(ctx);
   const planFile = findPlan(ctx.root, plansDir, slug, ['approved', 'building']);
   const plan = planFile && tryReadPlan(planFile);
   if (!plan) return block(`No approved, unfinished plan at ${path.posix.join(plansDir, slug, 'plan.js')}.`);
@@ -362,6 +384,8 @@ function startBuild(ctx, slug) {
 function checkPlan(plan) {
   const problems = [];
   if (plan.meta.kind === 'design') return checkDesignPlan(plan);
+  // Without it, an existing codebase's impact map and dependency overlap go unchecked.
+  if (!plan.context) problems.push('no context (what the codebase already has, or { "na": "new app" })');
   if (!isNa(plan.priorArt) && !list(plan.priorArt).length) problems.push('no prior art (list what exists, or say what was searched as { "na": ... })');
   const unanswered = list(plan.questions).filter(q => q.status !== 'answered');
   if (unanswered.length) problems.push(`unanswered questions: ${unanswered.map(q => q.id).join(', ')}`);
@@ -583,6 +607,51 @@ function onPrompt(ctx) {
   if (ctx.state && ctx.state.phase === 'approved') {
     writeState(ctx, { ...ctx.state, turnStartedAt: new Date().toISOString() });
   }
+  const notes = [approveInSentence(ctx), undelivered(ctx)].filter(Boolean);
+  if (notes.length) return context('UserPromptSubmit', notes.join('\n\n'));
+}
+
+// "/naqsha:build" inside a sentence ("use recommended /naqsha:build") isn't run by
+// Claude Code, and Claude may not run it either, so without this the user waits on an
+// approval that never comes. Say so, and how the rest of the message gets done first.
+function approveInSentence(ctx) {
+  const prompt = String(ctx.input.prompt || '').trim();
+  if (!/(^|\s)\/naqsha:build\b/.test(prompt) || /^\/naqsha:build\b/.test(prompt)) return '';
+  if (!ctx.state || ctx.state.phase !== 'drafting') return '';
+  return 'Naqsha: the user wrote /naqsha:build inside a message, so it did not run, and nothing was approved: approval is only that command, ' +
+    'sent as a message of its own, and you can\'t run it for them (don\'t try the Skill tool). Do what else the message asks first (to take ' +
+    `the recommendations: node ${path.join(__dirname, 'plan-tool.js')} recommend <plan>/plan.js), run plan-tool.js check until it says Ready, ` +
+    'then tell the user in one line to send /naqsha:build on its own.';
+}
+
+// ---- what the user sent from a page ---------------------------------------
+
+// The folders whose pages take sends: plans and designs, guides, reviews, demos.
+function pageFolders(ctx) {
+  const base = path.join(ctx.root, plansDirOf(ctx));
+  const dirs = [];
+  for (const d of safeReaddir(base)) {
+    const abs = path.join(base, d);
+    if (d === 'reviews' || d === DEMOS) dirs.push(...safeReaddir(abs).map(x => path.join(abs, x)));
+    else dirs.push(abs, path.join(abs, 'learn'));
+  }
+  return dirs.filter(x => fs.existsSync(path.join(x, 'inbox')));
+}
+
+// A send that no wait is collecting (it timed out, or was never started) would sit
+// in the inbox while the page says it was sent. The hook hands it to Claude at the
+// next prompt or the end of the turn, recorded in plan.js like any other.
+function undelivered(ctx) {
+  const inbox = require('./inbox.js');
+  const found = [];
+  for (const dir of pageFolders(ctx)) {
+    if (!inbox.pending(dir) || inbox.waiting(dir)) continue;
+    const sent = inbox.collect(dir);
+    if (sent.length) found.push(`From the page of ${posix(path.relative(ctx.root, dir))}/:\n${JSON.stringify(sent, null, 2)}`);
+  }
+  return found.length ? 'Naqsha: the user sent this from a naqsha page while no wait was collecting it. It is their own words, as if typed to you; ' +
+    'act on it as the skill\'s "Asking on the page" says. Answers listed in "recorded" are already in plan.js: carry each into the sections it ' +
+    'affects. Handle any in "notRecorded" yourself.\n\n' + found.join('\n\n') : '';
 }
 
 // ---- Claude's tool calls -------------------------------------------------
@@ -594,10 +663,10 @@ function onPreTool(ctx) {
   // Approval belongs to the user. Running claude with the approve command is
   // the way around that; mentioning it (docs, a commit message) is not.
   if (tool === 'Bash' && RUNS_APPROVE.test(ti.command || '')) {
-    return deny('Only the user can approve a plan, by typing /naqsha:approve. Don\'t run it through claude from Bash.');
+    return deny('Only the user can approve and build a plan, by typing /naqsha:build. Don\'t run it through claude from Bash.');
   }
-  if (tool === 'Skill' && ti.skill === 'naqsha:approve') {
-    return deny('Only the user can approve a plan, by typing /naqsha:approve.');
+  if (tool === 'Skill' && drafting && ti.skill === 'naqsha:build') {
+    return deny('Only the user can approve a plan, by sending /naqsha:build as a message of its own. Finish what else they asked, run plan-tool.js check, and tell them to send it.');
   }
   const credit = claudeCredit(ctx, tool, ti);
   if (credit) return deny(credit);
@@ -636,7 +705,7 @@ function onPreTool(ctx) {
   }
   if (!drafting) return;
   if (writableWhileDrafting(abs, ctx)) return;
-  return deny(`Planning phase: ${posix(path.relative(ctx.root, abs)) || abs} is locked until the user approves the plan with /naqsha:approve. ` +
+  return deny(`Planning phase: ${posix(path.relative(ctx.root, abs)) || abs} is locked until the user approves the plan with /naqsha:build. ` +
     `Only ${ctx.plansDir}/ and scratch/temp directories are writable now. Put this in the plan instead.`);
 }
 
@@ -815,7 +884,7 @@ function phaseAtStart(ctx) {
   const compacted = ctx.input.source === 'compact';
   const root = path.resolve(__dirname, '..'); // hook output isn't expanded like skill text
   if (s.phase === 'drafting') {
-    let msg = `Naqsha: a plan is being drafted (since ${s.startedAt}). Plans go in ${ctx.plansDir}/. Files outside it are locked until the user runs /naqsha:approve. The user continues it with /naqsha:plan.`;
+    let msg = `Naqsha: a plan is being drafted (since ${s.startedAt}). Plans go in ${ctx.plansDir}/. Files outside it are locked until the user approves the plan with /naqsha:build. The user continues it with /naqsha:plan.`;
     if (compacted) msg += ` The context was just compacted: re-read ${path.join(root, 'skills', 'plan', 'SKILL.md')} and the plan's plan.js before going on.`;
     return msg;
   }
@@ -834,6 +903,11 @@ function phaseAtStart(ctx) {
       const { stepView } = require('./plan-tool.js');
       msg += `\n\nThe step in progress:\n\n${stepView(plan, current.id, path.join(ctx.root, s.plan, 'plan.js'))}`;
     }
+    // Between steps, the coordinator's own checkpoint is where it was.
+    const own = plan && plan.checkpoint;
+    if (own && !current && ['compact', 'resume', 'clear'].includes(ctx.input.source)) {
+      msg += `\n\nYour checkpoint between steps (${String(own.at).slice(0, 16).replace('T', ' ')}): ${own.did ? `did ${own.did}; ` : ''}next ${own.next}${Array.isArray(own.open) && own.open.length ? `; open: ${own.open.join('; ')}` : ''}. Check the branches and plan.js before trusting it.`;
+    }
     if (plan && plan.meta.buildMode === 'crew' && ['compact', 'resume', 'clear'].includes(ctx.input.source)) {
       msg += `\n\nThis build runs in crew mode: you coordinate workers (${path.join(root, 'skills', 'build', 'references', 'crew.md')}). ` +
         `See every worker's worktree with: node ${path.join(root, 'scripts', 'crew.js')} list ${s.plan}/plan.js, and what can start with plan-tool.js ready.`;
@@ -846,7 +920,109 @@ function phaseAtStart(ctx) {
 function onStop(ctx) {
   const warning = contextWarning(ctx);
   recordFacts(ctx);
+  rememberBusy(ctx);
+  // Sent from a page while this turn ran, with nothing collecting it: the turn goes on with it.
+  const sent = undelivered(ctx);
+  if (sent) return { decision: 'block', reason: sent, ...(warning ? { systemMessage: warning } : {}) };
   return warning ? { systemMessage: warning } : undefined;
+}
+
+// A turn that ends with work still running (a worker, a monitor, a scheduled wake-up)
+// isn't waiting on the user: Claude wakes when that work reports. Remembered here, since
+// the idle notification that follows doesn't say.
+const ENDED = ['completed', 'failed', 'killed', 'stopped', 'cancelled', 'done', 'error'];
+function rememberBusy(ctx) {
+  const s = ctx.state;
+  if (!s || !['drafting', 'approved'].includes(s.phase)) return;
+  const { background_tasks: tasks, session_crons: crons } = ctx.input;
+  if (!Array.isArray(tasks) && !Array.isArray(crons)) return;
+  const running = (Array.isArray(tasks) ? tasks : []).filter(t => t && !ENDED.includes(String(t.status || 'running').toLowerCase())).length +
+    (Array.isArray(crons) ? crons.length : 0);
+  const busy = running ? { at: new Date().toISOString(), running } : undefined;
+  if (JSON.stringify(busy) === JSON.stringify(s.busy)) return;
+  ctx.state = { ...s, busy };
+  if (!busy) delete ctx.state.busy;
+  writeState(ctx, ctx.state);
+}
+
+// A desktop notification when Claude needs the user during a plan or a build: it asks
+// for permission, asks a question, or has finished its turn and waits. A build runs for
+// hours; without this, a step that needs a decision sits until the user looks.
+// "notify": false in .claude/naqsha.json turns it off; NAQSHA_NOTIFY_COMMAND names a
+// command to run instead, given the title and the text.
+const WANTS_USER = ['idle_prompt', 'permission_prompt', 'elicitation_dialog', 'agent_needs_input'];
+function onNotification(ctx) {
+  const s = ctx.state;
+  const type = ctx.input.notification_type;
+  if (!s || !['drafting', 'approved'].includes(s.phase) || !WANTS_USER.includes(type)) return;
+  const config = readJson(path.join(ctx.root, CONFIG_FILE));
+  if (config && config.notify === false) return;
+  if (type === 'idle_prompt' && s.busy && Date.now() - Date.parse(s.busy.at) < 6 * 3600e3) return;
+  const plan = currentPlan(ctx);
+  const title = `naqsha · ${(plan && plan.meta && plan.meta.title) || path.basename(ctx.root)}`;
+  const said = String(ctx.input.message || '').trim();
+  let body;
+  if (type !== 'idle_prompt') body = said || 'Claude needs you in the terminal.';
+  else if (s.phase === 'drafting') {
+    const open = (xs, done) => (Array.isArray(xs) ? xs : []).filter(x => x && x.status !== done).length;
+    const q = plan ? open(plan.questions, 'answered') : 0, d = plan ? open(plan.decisions, 'decided') : 0;
+    const items = [q && `${q} question${q > 1 ? 's' : ''}`, d && `${d} decision${d > 1 ? 's' : ''}`].filter(Boolean).join(' and ');
+    body = items ? `The plan waits on you: ${items} open. Answer on the page or in the terminal.` : 'The plan waits on you in the terminal.';
+  } else {
+    const steps = plan && Array.isArray(plan.steps) ? plan.steps.filter(Boolean) : [];
+    const doing = steps.find(x => x.status === 'doing');
+    const done = steps.filter(x => x.status === 'done').length;
+    body = plan && plan.meta && plan.meta.status === 'done' ? 'The build is done. Claude has the summary in the terminal.'
+      : `The build stopped${doing ? ` at ${doing.id}` : ''}${steps.length ? ` (${done} of ${steps.length} steps done)` : ''} and waits on you in the terminal.`;
+  }
+  return notify(title, body);
+}
+
+// The plan in hand: the one being built, or while drafting (when the state names none
+// yet) the draft written to last.
+function currentPlan(ctx) {
+  const s = ctx.state || {};
+  try { if (s.plan) return readPlan(path.join(ctx.root, s.plan, 'plan.js')); } catch { return null; }
+  const base = path.join(ctx.root, plansDirOf(ctx));
+  let best = null;
+  for (const d of safeReaddir(base)) {
+    const f = path.join(base, d, 'plan.js');
+    let at;
+    try { at = fs.statSync(f).mtimeMs; } catch { continue; }
+    if (best && at <= best.at) continue;
+    try { const plan = readPlan(f); if (plan.meta && plan.meta.status === 'draft' && plan.meta.kind !== 'demo') best = { at, plan }; } catch { /* half-written */ }
+  }
+  return best && best.plan;
+}
+
+// Sent by the desktop's own notifier where there is one; otherwise, and over SSH (where
+// that would show on the other machine), by the terminal, which most show as a notification.
+function notify(title, body) {
+  const clean = t => String(t).replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 300);
+  title = clean(title); body = clean(body);
+  const custom = process.env.NAQSHA_NOTIFY_COMMAND;
+  let run = null;
+  if (custom) run = [custom, [title, body]];
+  else if (!process.env.SSH_CONNECTION && process.platform === 'darwin') {
+    run = ['osascript', ['-e', `display notification ${JSON.stringify(body)} with title ${JSON.stringify(title)}`]];
+  } else if (!process.env.SSH_CONNECTION && process.platform === 'linux' && (process.env.DISPLAY || process.env.WAYLAND_DISPLAY) && onPath('notify-send')) {
+    run = ['notify-send', ['--app-name=naqsha', title, body]];
+  }
+  if (run) {
+    try {
+      const child = spawn(run[0], run[1], { detached: true, stdio: 'ignore', windowsHide: true });
+      child.on('error', () => {});
+      child.unref();
+      return;
+    } catch { /* fall through to the terminal */ }
+  }
+  return { terminalSequence: `\x1b]777;notify;${title.replace(/;/g, ',')};${body.replace(/;/g, ',')}\x07` };
+}
+
+function onPath(name) {
+  return String(process.env.PATH || '').split(path.delimiter).some(d => {
+    try { fs.accessSync(path.join(d, name), fs.constants.X_OK); return true; } catch { return false; }
+  });
 }
 
 // The session's own context size, from the last reply in its transcript. Every action
@@ -899,7 +1075,7 @@ function onPreCompact(ctx) {
   if (!s || !['drafting', 'approved'].includes(s.phase)) return null;
   const drop = 'Drop what is on disk: file contents, diffs, test and build output, research already written into plan.js, and tool output generally. Point to the file instead.';
   if (s.phase === 'drafting') {
-    return `This session is drafting a naqsha plan (files outside ${ctx.plansDir}/ are locked until the user runs /naqsha:approve). plan.js in the plan's folder holds every question, decision and section written so far.\n` +
+    return `This session is drafting a naqsha plan (files outside ${ctx.plansDir}/ are locked until the user approves the plan with /naqsha:build). plan.js in the plan's folder holds every question, decision and section written so far.\n` +
       'Keep: the plan\'s folder; the questions or decisions waiting on the user; anything the user said in chat that isn\'t in plan.js yet; and what you were about to do next.\n' + drop;
   }
   const plan = tryReadPlan(path.join(ctx.root, s.plan, 'plan.js'));

@@ -673,7 +673,7 @@ async function naqshaRows($: Engine, now: number, next: NaqshaProgressRow[]) {
         next.push({
           key: 'build', kind: 'build', whileWorking: true, label: `Building ${b.title}`,
           value: b.done, max: b.total,
-          valueText: `${b.done} of ${b.total} steps done${b.step ? ' · now ' + b.step : ''}`,
+          valueText: `${b.done} of ${b.total} steps done${b.step ? ' · now ' + b.step : ''}${b.left ? ' · ~' + b.left : ''}`,
         });
       }
     } else if (state.phase === 'drafting' && typeof state.plansDir === 'string') {

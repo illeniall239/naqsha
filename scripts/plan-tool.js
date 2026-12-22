@@ -9,13 +9,18 @@
 //   plan-tool.js set-meta <plan.js> < patch.json
 //       { "status": "building" | "done", "buildReview": "pause" | "run",
 //         "buildMode": "solo" | "crew", "crewParallel": 1-4,
-//         "effort": "light" | "standard" | "thorough" }
-//   plan-tool.js ready <plan.js>          crew mode: steps that can start now, and which can run together
+//         "effort": "light" | "standard" | "thorough", "autoCompact": "on" | "off" }
+//   plan-tool.js ready <plan.js> [S#,S#]  crew mode: steps that can start now, and which can run together,
+//                                         beside the steps named as in review
 //   plan-tool.js digest <plan.js>         the plan's whys in compact text, for /naqsha:learn
-//   plan-tool.js checkpoint <plan.js> <S#> < checkpoint.json
+//   plan-tool.js checkpoint <plan.js> [S#] < checkpoint.json
 //       { "did": "...", "next": "...", "red": "...", "files": [...], "open": [...] }
 //       where you are inside a step, so a compaction or a new session picks up
-//       there. Cleared when the step is set done.
+//       there. Cleared when the step is set done. With no step: the coordinator's
+//       own place between steps, cleared when the plan is done.
+//   plan-tool.js recommend <plan.js>     when the user says to: each open question and
+//                                         decision with a recommendation takes it
+//   Any JSON patch can be the last argument instead of stdin: set-meta <plan.js> '{"status":"done"}'
 //   plan-tool.js baseline <plan.js> < baseline.json
 //       { "commit": "abc1234", "checks": [{ "check": "tests", "command": "npm test",
 //         "result": "412 passed, 3 failed", "known": ["auth > refresh keeps the session"] }] }
@@ -23,12 +28,18 @@
 //       Only before the first step is done, so it can't be moved to hide a failure.
 //   plan-tool.js cost <plan.js> [S#]      what planning, each step and each agent cost, from Claude Code's logs;
 //                                         with a step, one line for it (the full breakdown goes on the page)
-//   plan-tool.js check <plan.js>          what /naqsha:approve would say: "Ready", or every gap it would
+//   plan-tool.js check <plan.js>          what /naqsha:build would say: "Ready", or every gap it would
 //                                         refuse for. Run it before telling the user to approve.
 //   plan-tool.js roll <plan.js> [n] [k]   deal which of n candidates become the k options to show, so Claude's
 //                                         own ranking, which puts the category default first, doesn't pick:
 //                                         a design's worlds (direction.worlds), a demo's storyline ideas
 //                                         (story.ideas)
+//   plan-tool.js add-guard <plan.js> < guard.json
+//       { "prevents", "tool", "rule", "check", "from", "step" } a new guard, numbered G#;
+//       or { "id": "G2" } to mark a planned one added
+//   plan-tool.js proof <plan.js> <S#> < proof.json
+//       { "kind": "screenshot" | "video", "file": "evidence/S#/x.png", "caption" },
+//       { "kind": "statechart", "mermaid", "caption" } or { "kind": "log", "text", "caption" }
 'use strict';
 
 const fs = require('fs');
@@ -60,7 +71,8 @@ const NAMES = ['Atlas', 'Iris', 'Hermes', 'Athena', 'Orion', 'Nyx', 'Helios', 'S
 const namesFor = i => ({ worker: NAMES[i % NAMES.length], reviewer: NAMES[(i + NAMES.length / 2) % NAMES.length] });
 
 const list = x => (Array.isArray(x) ? x : []);
-const isNa = x => !!x && typeof x === 'object' && !Array.isArray(x) && typeof x.na === 'string';
+// As the approval hook reads it: an empty reason isn't one.
+const isNa = x => !!x && typeof x === 'object' && !Array.isArray(x) && typeof x.na === 'string' && x.na.trim() !== '';
 const existing = plan => !!plan.context && !isNa(plan.context);
 const one = x => String(x ?? '').replace(/\s+/g, ' ').trim();
 const minute = iso => one(iso).slice(0, 16).replace('T', ' ');
@@ -104,6 +116,31 @@ function reviewFor(plan, step, refs) {
     if (list(arch.hotPaths).some(h => h.provedBy === step.id)) why.push('it proves a hot path');
   }
   return { effort, why };
+}
+
+// A step changes what users see when a reference says so for its files, tests or the
+// plan, not only for being first or last.
+function userFacing(plan, step) {
+  const why = referencesFor(plan, step).get('run-like-a-user');
+  return !!why && !/^(first|last) step/.test(why);
+}
+
+// Walking the running app is the slowest serial part of a step (start it, drive it, save
+// the proof), so below thorough it is spread out: every third step that changes what
+// users see, and the finish. The verify command still grows with every user-facing step,
+// so each walk covers what the steps before it added. A design is built to its previews,
+// so each of its steps is walked.
+function walkFor(plan, step) {
+  const effort = (plan.meta && plan.meta.effort) || 'standard';
+  const steps = list(plan.steps);
+  if (steps[steps.length - 1] === step) return { walk: true, why: 'the last step: the finish walks every acceptance criterion' };
+  if (!userFacing(plan, step)) return { walk: false, why: 'nothing a user sees changes' };
+  if (effort === 'thorough') return { walk: true, why: 'effort is thorough: every user-facing step' };
+  if ((plan.meta || {}).kind === 'design') return { walk: true, why: 'a design step is done when it matches its previews' };
+  if (effort === 'light') return { walk: false, why: 'effort is light: the baseline and the finish only' };
+  const n = steps.filter(s => userFacing(plan, s)).indexOf(step) + 1;
+  return n % 3 === 0 ? { walk: true, why: `user-facing step ${n}: every third one is walked` }
+    : { walk: false, why: `user-facing step ${n}: every third one is walked, and that walk covers this one` };
 }
 
 // The step and only what it touches, as compact text.
@@ -179,6 +216,20 @@ function stepView(plan, id, planFile) {
     ...list(ctx.conventions).map(c => `- ${one(c.text)}${c.ref ? ` (${c.ref})` : ''}`),
     ...list(ctx.reuse).map(r => `- reuse ${one(r.what)}${r.ref ? ` (${r.ref})` : ''}`),
   ]);
+  // The plan decided what gets built; this is how it gets built without code it doesn't
+  // need. Less code means nothing unneeded, not shorter or cleverer code: what is written
+  // stays plain, complete and correct, and the safety work is never what gets cut.
+  section('Write only the code this step needs', [
+    'Before each piece of code, stop at the first that holds: it isn\'t needed for this step (leave it out, and leave what a later step builds to that step); ' +
+    'the codebase already has it (call it); the standard library, the platform or an allowed dependency does it (use that); ' +
+    'a few plain lines do it (no module, layer, option or abstraction beyond the modules above). Only then write it, complete.',
+    'Fewer pieces, still modular (modularity.md): each line goes in the module whose job it is, behind its interface, and the modules the plan designed are built ' +
+    'even if one place calls them today (one owner for each outside system, one place for each security control). What is left out is a wrapper that only ' +
+    'forwards, an interface with one implementation, an option nothing sets.',
+    'Less code means less that isn\'t needed, never worse code: no packing logic into clever one-liners, no skipped edge cases, no swallowed errors, ' +
+    'no names shortened past clear. What you write handles every case this step\'s tests and the plan name, and reads plainly.',
+    'Never cut: the tests, input validation at trust boundaries, error and data-loss handling, the threat mitigations, accessibility.',
+  ]);
   section('Decisions (all, one line each)', list(plan.decisions)
     .map(d => `- ${d.id}: ${one(d.question)} → ${one(d.choice) || `[${one(d.status)}]`}`));
   section('Dependencies the plan allows', isNa(plan.dependencies) ? [] : list(plan.dependencies)
@@ -212,20 +263,26 @@ function stepView(plan, id, planFile) {
     ...guards.filter(g => g.status === 'added').map(g => `- In place: ${g.id} ${one(g.prevents)} (${one(g.tool)}: ${one(g.rule)})`),
     ...(guards.length ? ['Never loosen, baseline or disable one to get this step through; that is a deviation.'] : []),
   ]);
+  const walk = walkFor(plan, step);
+  const crewBuild = m.buildMode === 'crew';
+  const adds = userFacing(plan, step) || walk.walk ? ` Add this step's flows to the verify command${crewBuild ? ' (the worker does, in its branch)' : ''}, so ${walk.walk ? 'the walk' : 'the next walk'} covers them.` : '';
+  section('Walk the app (run-like-a-user.md)', [walk.walk
+    ? `After this step: yes (${walk.why}). ${crewBuild ? 'The coordinator walks it after landing, never the worker or the reviewer' : 'Walk it'} through the verify command, and save the proof.${adds}`
+    : `Not after this step (${walk.why}).${adds}`]);
   const review = reviewFor(plan, step, refs);
   const names = namesFor(steps.indexOf(step));
   section('Independent review', [review.why.length
     ? `Required: ${review.why.join('; ')}. ${review.effort === 'thorough'
       ? 'Depth: thorough (up to three rounds; the reviewer reruns every check, the whole suite included).'
-      : 'Depth: standard (at most two rounds; the reviewer reruns the step\'s own tests and security checks, not the whole suite when the worker ran it at this commit, and never the app, an emulator or a device suite; a re-check reads only the fix).'}`
-    : `Not needed for this step (effort ${review.effort}: no threat mitigation${review.effort === 'standard' ? ', data or API change, concurrency or caching, or hot path' : ''}). Your own review applies; the finish review covers it.`]);
+      : `Depth: ${review.effort} (one round; the reviewer reruns the attack tests of the threats this step builds and breaks the code for a key test or two, and takes the worker's suite, lint and security-check results where they ran at the commit under review, rerunning only what has none there; never the app, an emulator or a device suite. ${m.buildMode === 'crew' ? 'The coordinator checks' : 'You check'} each blocking fix: it comes with a test that fails without it. Only a security fix goes back to the reviewer, once).`}`
+    : `Not needed for this step (effort ${review.effort}: no threat mitigation${review.effort === 'standard' ? ', data or API change, concurrency or caching, or hot path' : ''}). The builder's own review (code-quality.md) is the check; the finish review covers it.`]);
   // Only a crew build has a worker to name; every build has reviewers.
   const crew = m.buildMode === 'crew';
   const first = crew ? names.worker : names.reviewer;
   section('Names', [
     `${crew ? `Worker: ${names.worker}. ` : ''}Reviewer: ${names.reviewer}.` +
       (steps[steps.length - 1] === step ? ` Finish reviewer: ${namesFor(steps.length).reviewer}.` : ''),
-    `Put the name first in the agent's description ("${first} · ${crew ? 'build' : 'review'} ${step.id}"), open its brief with "You are ${first}", and use it when you tell the user who is doing what.`,
+    `Whoever starts the agent puts the name first in its description ("${first} · ${crew ? 'build' : 'review'} ${step.id}"), open its brief with "You are ${first}", and use it when you tell the user who is doing what.`,
   ]);
   section('References to read for this step (skip any already read in this context)',
     [...refs].map(([r, reason]) => `- ${r}.md: ${reason}`));
@@ -328,11 +385,31 @@ function statusView(plan) {
   const steps = list(plan.steps);
   const m = plan.meta || {};
   const next = steps.find(s => s.status !== 'done');
+  const left = timeLeft(plan);
+  const c = plan.checkpoint;
   return [
     `# ${one(m.title)} · plan ${one(m.status)} · ${steps.filter(s => s.status === 'done').length}/${steps.length} steps done`,
     ...steps.map(s => `- ${s.id} [${one(s.status) || 'todo'}] ${one(s.title)}${s.checkpoint ? ` (checkpoint ${minute(s.checkpoint.at)}: next ${one(s.checkpoint.next)})` : ''}`),
+    ...(c && m.status !== 'done' ? [`Coordinator's checkpoint (${minute(c.at)}): ${c.did ? `did ${one(c.did)}; ` : ''}next ${one(c.next)}${list(c.open).length ? `; open: ${c.open.map(one).join('; ')}` : ''}`] : []),
     next ? `Next: ${next.id}` : 'All steps done.',
+    ...(left ? [`Time left: ${left.text}`] : []),
   ].join('\n');
+}
+
+// How long the rest takes, from this build's own measured steps (plan.cost, which
+// `cost` fills in after each step): the middle half of the steps done so far, times
+// the steps left. Measured, never guessed: nothing is said until two steps are timed.
+function timeLeft(plan) {
+  const steps = list(plan.steps);
+  const per = steps.filter(s => s.status === 'done').map(s => plan.cost && plan.cost.steps && plan.cost.steps[s.id] && plan.cost.steps[s.id].minutes)
+    .filter(n => n > 0).sort((a, b) => a - b);
+  const todo = steps.filter(s => s.status !== 'done').length;
+  if (!todo || per.length < 2) return null;
+  const q = f => per[Math.min(per.length - 1, Math.floor(f * per.length))];
+  const lo = q(0.25) * todo, hi = q(0.75) * todo;
+  const h = n => (n >= 90 ? `${(n / 60).toFixed(n >= 600 ? 0 : 1)} h` : `${Math.round(n)} min`);
+  const crew = (plan.meta || {}).buildMode === 'crew' && (Number(plan.meta.crewParallel) || 2) > 1;
+  return { lo, hi, text: `about ${h(lo)} to ${h(hi)} of active work, for ${todo} step${todo > 1 ? 's' : ''} at ${h(q(0.25))} to ${h(q(0.75))} each (the middle of the ${per.length} measured so far)${crew ? '; steps running side by side finish sooner' : ''}. Time waiting on the user isn't counted.` };
 }
 
 // Steps whose dependencies are done, batched so that steps running at the
@@ -349,7 +426,8 @@ function readyView(plan, reviewing = []) {
   const held = steps.filter(s => s.status === 'doing');
   const doing = held.filter(s => !inReview.has(s.id));
   const ready = steps.filter(s => (s.status || 'todo') === 'todo' && list(s.dependsOn).every(d => done.has(d)));
-  const limit = Number(plan.meta.crewParallel) || 1;
+  // Two at once unless the plan says otherwise: tests that share a database, ports or files set 1.
+  const limit = Number(plan.meta.crewParallel) || 2;
   const busy = new Set(held.flatMap(s => list(s.files)));
   const batch = [];
   const wait = [];
@@ -392,11 +470,12 @@ function updateStep(plan, id, patch) {
   }
 }
 
-// The latest checkpoint only: where you are now, not a history.
+// The latest checkpoint only: where you are now, not a history. Without a step, it is
+// the coordinator's own place between steps (what landed, which workers run).
 function checkpoint(plan, id, patch) {
-  const step = list(plan.steps).find(s => s.id === id);
-  if (!step) throw new Error(`no step ${id}`);
-  if (step.status === 'done') throw new Error(`${id} is done; checkpoints are for the step in progress`);
+  const step = id ? list(plan.steps).find(s => s.id === id) : null;
+  if (id && !step) throw new Error(`no step ${id}; steps are ${list(plan.steps).map(s => s.id).join(', ') || 'none'}`);
+  if (step && step.status === 'done') throw new Error(`${id} is done; checkpoints are for the step in progress. To keep your own place between steps, checkpoint the plan: checkpoint <plan.js> with no step`);
   const allowed = new Set(['did', 'next', 'red', 'files', 'open']);
   for (const k of Object.keys(patch)) if (!allowed.has(k)) throw new Error(`a checkpoint has did, next, red, files and open, not "${k}"`);
   if (!String(patch.next || '').trim()) throw new Error('a checkpoint needs "next": what you will do when you pick this up');
@@ -405,7 +484,8 @@ function checkpoint(plan, id, patch) {
   for (const k of ['files', 'open']) {
     if (patch[k] !== undefined && !(Array.isArray(patch[k]) && patch[k].length <= 50 && patch[k].every(text))) throw new Error(`${k} is a short list of text`);
   }
-  step.checkpoint = { at: new Date().toISOString(), ...patch };
+  if (step) step.checkpoint = { at: new Date().toISOString(), ...patch };
+  else plan.checkpoint = { at: new Date().toISOString(), ...patch };
 }
 
 // What the project's checks said before the build touched anything, so a step
@@ -424,7 +504,30 @@ function baseline(plan, patch) {
   plan.baseline = { at: new Date().toISOString(), ...patch };
 }
 
-// Approval belongs to the user's /naqsha:approve; this never sets it.
+// When the user says to take the recommendations ("use recommended"), each open
+// question and decision that has one takes it, recorded as theirs to accept. Only on a
+// draft, and only what has a recommendation; the rest is named, still open.
+function recommend(plan) {
+  if (plan.meta.status !== 'draft') throw new Error(`the plan is ${plan.meta.status}; recommendations are taken while it's a draft`);
+  const took = [], left = [];
+  for (const q of list(plan.questions)) {
+    if (!q || q.status === 'answered') continue;
+    if (q.recommendation === undefined || q.recommendation === null || q.recommendation === '') { left.push(q.id); continue; }
+    q.answer = { choice: [String(q.recommendation)], text: '', note: 'the recommendation, as the user asked' };
+    q.status = 'answered';
+    took.push(q.id);
+  }
+  for (const d of list(plan.decisions)) {
+    if (!d || d.status === 'decided') continue;
+    if (!d.recommendation) { left.push(d.id); continue; }
+    Object.assign(d, { choice: d.recommendation, decidedBy: 'user accepted recommendation', status: 'decided' });
+    took.push(d.id);
+  }
+  if (took.length && Array.isArray(plan.changelog)) plan.changelog.push({ date: new Date().toISOString().slice(0, 10), change: `Took the recommendation for ${took.join(', ')}, as the user asked`, by: 'user' });
+  return `Took the recommendation for: ${took.join(', ') || 'nothing open'}.${left.length ? ` Still open, with no recommendation: ${left.join(', ')}; ask the user.` : ''}`;
+}
+
+// Approval belongs to the user's /naqsha:build; this never sets it.
 function setMeta(plan, patch) {
   const rules = {
     status: ['building', 'done'], buildReview: ['pause', 'run'], buildMode: ['solo', 'crew'], crewParallel: [1, 2, 3, 4],
@@ -438,6 +541,7 @@ function setMeta(plan, patch) {
     }
     plan.meta[k] = v;
   }
+  if (plan.meta.status === 'done') delete plan.checkpoint;
 }
 
 // How the user last chose to run a build in this project, so the next plan
@@ -467,7 +571,9 @@ function lastBuild(planFile) {
 }
 function lastBuildLine(plan, planFile) {
   const last = lastBuild(planFile);
-  const unset = BUILD_CHOICES.filter(k => plan.meta[k] === undefined && last[k] !== undefined);
+  // Crew mode isn't offered at light effort, whatever the last build used.
+  if (plan.meta.effort === 'light' && last.buildMode === 'crew') { delete last.buildMode; delete last.crewParallel; }
+  const unset = BUILD_CHOICES.filter(k => plan.meta[k] == null && last[k] !== undefined); // null is unset, as plan-format writes it
   if (!unset.length || plan.meta.status === 'done') return '';
   const words = { buildReview: v => (v === 'run' ? 'run through' : 'pause after each step'), buildMode: v => v, crewParallel: v => `${v} at a time` };
   return `Last build in this project: ${unset.map(k => words[k](last[k])).join(', ')}. Use the same (set-meta with ${JSON.stringify(Object.fromEntries(unset.map(k => [k, last[k]])))}) and say so in one line, unless the user asks otherwise.`;
@@ -534,12 +640,44 @@ function costView(c) {
     `# Cost: ${compact(c.total)} ${c.unit} (cached reads x${c.weights.cacheRead}, cache writes x${c.weights.cacheWrite5m} to x${c.weights.cacheWrite1h}, output x${c.weights.output})`,
     `Planning: ${compact(c.planning.weight)}${share(c.planning.weight)}${c.planning.weight ? `: ${models(c.planning)}` : ''}`,
     ...Object.entries(c.steps).flatMap(([id, b]) => [`${id}: ${compact(b.weight)}${share(b.weight)}: ${models(b)}${b.roles ? `; ${roleLine(b)}` : ''}`, ...(b.flags || []).map(f => `  ! ${f}`)]),
-    ...(c.between.weight ? [`Between steps: ${compact(c.between.weight)}${share(c.between.weight)}${c.between.roles ? `; ${roleLine(c.between)}` : ''}`] : []),
+    ...(c.between.weight ? [`In no one step (between steps, the finish review, coordinating steps that ran side by side): ${compact(c.between.weight)}${share(c.between.weight)}${c.between.roles ? `; ${roleLine(c.between)}` : ''}`] : []),
     ...(c.flags ? ['Worth a look:', ...c.flags.map(f => `  ! ${f}`)] : []),
     `By model: ${Object.entries(c.byModel).map(([k, v]) => `${k} ${compact(v)}${share(v)}`).join(', ') || 'nothing yet'}`,
     ...(c.agents.length ? ['Agents, costliest first:', ...c.agents.slice(0, 8).map(a => `- ${a.name} (${a.where}, ${a.model}): ${compact(a.weight)} over ${a.calls} calls`)] : []),
     ...(c.total ? [] : [`No usage found in ${c.logs}.`]),
   ].join('\n');
+}
+
+// How long this build's steps took against the project's earlier builds at the same
+// effort, each measured the same way and kept in its own plan.js (plan.cost). Nothing is
+// guessed: with no earlier build measured, it says only this build's own figures.
+function timingView(plan, planFile) {
+  const mins = p => Object.entries((p.cost && p.cost.steps) || {})
+    .filter(([id]) => list(p.steps).some(s => s.id === id && s.status === 'done'))
+    .map(([, b]) => b.minutes).filter(n => n > 0).sort((a, b) => a - b);
+  const q = (xs, f) => xs[Math.min(xs.length - 1, Math.floor(f * xs.length))];
+  const own = mins(plan);
+  if (!own.length) return '';
+  const m = plan.meta || {};
+  const reviews = p => Object.values((p.cost && p.cost.steps) || {}).reduce((a, b) => a + (b.reviews || 0), 0);
+  const line = (name, p, xs) => `${name}: ${xs.length} step${xs.length > 1 ? 's' : ''}, ${q(xs, 0.5)} min a step at the median (${q(xs, 0.25)} to ${q(xs, 0.75)}), ${reviews(p)} review rounds`;
+  const out = ['# Time', line(`This build (${m.effort || 'standard'}${m.buildMode === 'crew' ? ', crew' : ''})`, plan, own)];
+  const dir = path.dirname(path.dirname(planFile));
+  let others = [];
+  try { others = fs.readdirSync(dir, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => path.join(dir, d.name, 'plan.js')); } catch { /* none */ }
+  for (const f of others) {
+    if (path.resolve(f) === path.resolve(planFile) || !fs.existsSync(f)) continue;
+    let p;
+    try { p = readPlan(f); } catch { continue; }
+    if (!p.meta || p.meta.status !== 'done' || p.meta.kind === 'demo' || (p.meta.effort || 'standard') !== (m.effort || 'standard')) continue;
+    const xs = mins(p);
+    if (xs.length < 2) continue;
+    const ratio = q(own, 0.5) / q(xs, 0.5);
+    out.push(`${line(`Earlier: ${one(p.meta.title)} (${p.meta.effort || 'standard'}${p.meta.buildMode === 'crew' ? ', crew' : ''})`, p, xs)}: this build's steps ran ${ratio < 1 ? `${Math.round(100 * (1 - ratio))}% faster` : ratio > 1 ? `${Math.round(100 * (ratio - 1))}% slower` : 'the same'}.`);
+  }
+  if (out.length === 2) out.push('No earlier build in this project at the same effort to compare with.');
+  out.push('Minutes are active work from the logs (a gap over three minutes is waiting, not work); steps are not all the same size, so read a difference as a direction, not a measurement.');
+  return out.join('\n');
 }
 
 // Who spent a step's tokens, and for how long.
@@ -552,7 +690,9 @@ const roleLine = b => [['lead', 'this session'], ['build', 'building'], ['review
 // moves, both ways: the hand-off tightens when workers run long with a large context and
 // relaxes after two lean steps; a rule is added where a role repeated work. What needs
 // judgment (a lesson from review, telling the user) comes back as an action for Claude.
-const HANDOFF = { start: 60, min: 40, by: 10 };
+// Each fresh worker re-reads the references and the code, so a handoff costs time; past
+// about 120 calls the growing context costs more. Long is half again past the point.
+const HANDOFF = { start: 120, min: 80, by: 20 };
 const RULES = {
   workerSuite: ['worker', 'Run the whole suite once, when the step\'s tests pass, in the background with its output in a file; again only after a code change.'],
   reviewerSuite: ['reviewer', 'Run the whole suite once per round, at the commit under review, started in the background as you begin; break code against one test only.'],
@@ -610,14 +750,15 @@ function stepCostLine(c, id) {
     (b && b.flags ? `\nWorth telling the user: ${b.flags.join(' ')}` : '');
 }
 
-function readPatch() {
-  const raw = fs.readFileSync(0, 'utf8').trim();
+// The JSON comes as the last argument ('{"status":"done"}') or on stdin.
+function readPatch(inline) {
+  const raw = inline !== undefined ? inline : fs.readFileSync(0, 'utf8').trim();
   try {
     const patch = JSON.parse(raw);
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error();
     return patch;
   } catch {
-    throw new Error('expected a JSON object on stdin');
+    throw new Error('expected a JSON object, as the last argument or on stdin');
   }
 }
 
@@ -653,7 +794,7 @@ function roll(plan, n, k) {
 
 // Every step pays a fixed cost (a worker, the checks, a review, landing, a walk),
 // so a plan past its effort's budget is split into milestones before the user
-// sees it. Only Claude's own check holds it; /naqsha:approve stays the user's.
+// sees it. Only Claude's own check holds it; /naqsha:build stays the user's.
 const STEP_BUDGET = { light: 4, standard: 8, thorough: 12 };
 function budgetProblems(plan) {
   if (plan.meta.kind === 'design') return [];
@@ -710,14 +851,32 @@ function addProof(plan, id, patch, planFile) {
   return `${id}: ${step.proof.length} piece${step.proof.length === 1 ? '' : 's'} of proof`;
 }
 
-function main(argv) {
+const COMMANDS = ['step', 'status', 'ready', 'digest', 'update-step', 'set-meta', 'checkpoint', 'baseline', 'cost', 'roll', 'check', 'add-guard', 'proof', 'recommend'];
+// Commands that act on one step, and must name it.
+const NEEDS_STEP = ['step', 'update-step', 'proof'];
+
+function main(args) {
+  // A JSON patch may come as the last argument instead of on stdin.
+  const inline = args.length > 2 && /^\s*\{/.test(args[args.length - 1]) ? args[args.length - 1] : undefined;
+  const argv = inline === undefined ? args : args.slice(0, -1);
   const [cmd, file, id] = argv;
-  if (!file || !['step', 'status', 'ready', 'digest', 'update-step', 'set-meta', 'checkpoint', 'baseline', 'cost', 'roll', 'check', 'add-guard', 'proof'].includes(cmd)) {
-    throw new Error('usage: plan-tool.js step|status|ready|digest|update-step|set-meta|checkpoint|baseline|cost|roll|check|add-guard|proof <plan.js> [S#]');
+  if (!file || !COMMANDS.includes(cmd)) {
+    throw new Error(`usage: plan-tool.js ${COMMANDS.join('|')} <plan.js> [S#] ['{json}']`);
   }
   const planFile = path.resolve(file);
+  if (!fs.existsSync(planFile)) {
+    throw new Error(`no plan at ${planFile}. Give the path of plan.js in the main checkout${/-crew[\\/]|[\\/]\.worktrees[\\/]/.test(planFile) ? ': a crew worktree has no plan.js of its own' : ''}`);
+  }
   const plan = readPlan(planFile);
+  if (NEEDS_STEP.includes(cmd) && !id) throw new Error(`name the step: plan-tool.js ${cmd} <plan.js> S#; steps are ${list(plan.steps).map(s => s.id).join(', ') || 'none'}`);
+  const readPatch_ = () => readPatch(inline);
   if (cmd === 'step') return console.log(stepView(plan, id, planFile));
+  if (cmd === 'recommend') {
+    const out = recommend(plan);
+    plan.meta.updated = new Date().toISOString().slice(0, 10);
+    writePlan(planFile, plan);
+    return console.log(out);
+  }
   if (cmd === 'status') return console.log([statusView(plan), lastBuildLine(plan, planFile)].filter(Boolean).join('\n'));
   if (cmd === 'ready') return console.log(readyView(plan, id ? id.split(',').map(x => x.trim()).filter(Boolean) : []));
   if (cmd === 'digest') return console.log(digestView(plan, planFile));
@@ -725,7 +884,7 @@ function main(argv) {
     plan.cost = costOf(plan, planFile);
     const tuned = id ? tune(plan, plan.cost, id) : null;
     writePlan(planFile, plan);
-    if (!id) return console.log(costView(plan.cost));
+    if (!id) return console.log([costView(plan.cost), timingView(plan, planFile)].filter(Boolean).join('\n\n'));
     return console.log([stepCostLine(plan.cost, id),
       ...(tuned.changes.length ? [`Tuned for the next steps (recorded in plan.js; the working set carries it): ${tuned.changes.map(x => (/[.]$/.test(x) ? x : `${x}.`)).join(' ')} Models, reviews, tests and checks stay as they are.`] : []),
       ...tuned.actions.map(a => `Do now: ${a}`)].join('\n'));
@@ -734,10 +893,10 @@ function main(argv) {
   if (cmd === 'check') {
     const problems = require('./hook.js').checkPlan(plan);
     const budget = budgetProblems(plan);
-    if (!problems.length && !budget.length) return console.log('Ready: /naqsha:approve will accept this plan.');
+    if (!problems.length && !budget.length) return console.log('Ready: /naqsha:build will approve this plan and start the build.');
     process.exitCode = 1;
     return console.log([
-      ...(problems.length ? [`Not ready. /naqsha:approve would refuse it for:\n- ${problems.join('\n- ')}`] : ['Not ready to hand over.']),
+      ...(problems.length ? [`Not ready. /naqsha:build would refuse to approve it for:\n- ${problems.join('\n- ')}`] : ['Not ready to hand over.']),
       ...(budget.length ? [`Before handing it to the user:\n- ${budget.join('\n- ')}`] : []),
     ].join('\n'));
   }
@@ -747,16 +906,16 @@ function main(argv) {
     return console.log(out);
   }
   if (cmd === 'add-guard' || cmd === 'proof') {
-    const out = cmd === 'add-guard' ? addGuard(plan, readPatch()) : addProof(plan, id, readPatch(), planFile);
+    const out = cmd === 'add-guard' ? addGuard(plan, readPatch_()) : addProof(plan, id, readPatch_(), planFile);
     plan.meta.updated = new Date().toISOString().slice(0, 10);
     writePlan(planFile, plan);
     return console.log(out);
   }
-  if (cmd === 'update-step') updateStep(plan, id, readPatch());
-  else if (cmd === 'checkpoint') checkpoint(plan, id, readPatch());
-  else if (cmd === 'baseline') baseline(plan, readPatch());
+  if (cmd === 'update-step') updateStep(plan, id, readPatch_());
+  else if (cmd === 'checkpoint') checkpoint(plan, id, readPatch_());
+  else if (cmd === 'baseline') baseline(plan, readPatch_());
   else {
-    const patch = readPatch();
+    const patch = readPatch_();
     setMeta(plan, patch);
     rememberBuild(planFile, patch);
     if (patch.autoCompact) console.log(autoCompact(planFile, patch.autoCompact === 'on'));
@@ -775,4 +934,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { roll, autoCompactAt, tune, stepView, statusView, digestView, referencesFor, reviewFor, NAMES };
+module.exports = { roll, autoCompactAt, tune, walkFor, HANDOFF, timeLeft, recommend, timingView, stepView, statusView, digestView, referencesFor, reviewFor, NAMES };

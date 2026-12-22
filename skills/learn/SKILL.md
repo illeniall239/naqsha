@@ -114,7 +114,8 @@ The page is the reference; the conversation is the lesson.
 - Questions they send from the page arrive like page answers do: run
   `node "${CLAUDE_PLUGIN_ROOT}/scripts/serve.js" wait <guide folder>` in the background, and
   when it returns, answer in chat. Keep one `wait` running at a time; if it times out,
-  tell them and stop, without restarting it on your own.
+  tell them the page is still there and stop, without restarting it. What they send later
+  still reaches you through the hook, with their next message or at the end of your turn.
 - Answer from the code and the plan, with `file:line` and the id behind each why. If a
   question shows the guide is wrong or unclear, fix the guide.
 - Stop when they say so. Running `/naqsha:learn` again after the code changes rewrites the

@@ -64,6 +64,7 @@ const denied = out => out && out.hookSpecificOutput && out.hookSpecificOutput.pe
 function writePlan(root, slug, overrides = {}, plansDir = path.join('docs', 'plans')) {
   const plan = {
     meta: { title: 'Test plan', slug, kind: 'feature', status: 'draft' },
+    context: { na: 'new app' },
     priorArt: [{ name: 'Django password reset', verdict: 'learn from' }],
     decisions: [{ id: 'D1', question: 'Q?', status: 'decided', choice: 'A' }],
     steps: [{ id: 'S1', title: 'Do it', tests: [{ test: 'Unknown email gets the same response' }], doneWhen: 'tests pass' }],
@@ -113,17 +114,17 @@ test('Claude cannot touch the gate state or approve', () => {
   const p = project();
   p.cmd('plan');
   assert.ok(denied(p.write('.naqsha/state.json')));
-  for (const run of ['claude -p "/naqsha:approve"', 'cd app && claude --print /naqsha:approve', 'env A=1 claude -p "/naqsha:approve x"',
-    'echo ok; /usr/local/bin/claude -p /naqsha:approve', 'x=$(claude -p "/naqsha:approve")']) {
+  for (const run of ['claude -p "/naqsha:build"', 'cd app && claude --print /naqsha:build', 'env A=1 claude -p "/naqsha:build x"',
+    'echo ok; /usr/local/bin/claude -p /naqsha:build', 'x=$(claude -p "/naqsha:build")']) {
     assert.ok(denied(p.bash(run)), run);
   }
   // Mentioning them is not touching them.
-  for (const mention of ['cat .naqsha/state.json', 'git commit -m "docs: delete .naqsha to leave; approve with /naqsha:approve"',
-    "python3 - <<'EOF'\ntext = 'type /naqsha:approve, or delete the .naqsha folder'\nEOF", 'grep -rn "naqsha:approve" skills/',
-    'claude plugin validate . && echo "/naqsha:approve is user-only" > /dev/null']) {
+  for (const mention of ['cat .naqsha/state.json', 'git commit -m "docs: delete .naqsha to leave; approve with /naqsha:build"',
+    "python3 - <<'EOF'\ntext = 'type /naqsha:build, or delete the .naqsha folder'\nEOF", 'grep -rn "naqsha:build" skills/',
+    'claude plugin validate . && echo "/naqsha:build is user-only" > /dev/null']) {
     assert.equal(p.bash(mention), null, mention);
   }
-  assert.ok(denied(p.run({ hook_event_name: 'PreToolUse', tool_name: 'Skill', tool_input: { skill: 'naqsha:approve' } })));
+  assert.ok(denied(p.run({ hook_event_name: 'PreToolUse', tool_name: 'Skill', tool_input: { skill: 'naqsha:build' } })));
   assert.equal(p.bash('git log --oneline'), null);
 });
 
@@ -140,11 +141,11 @@ test('a skill started by mention gets the same gate as a typed command', () => {
   assert.equal(p.state().phase, 'drafting');
   assert.ok(denied(p.write('src/app.js')), 'the lock is on');
 
-  assert.match(skill('naqsha:build').hookSpecificOutput.permissionDecisionReason, /being drafted/);
-  assert.ok(denied(skill('naqsha:approve')), 'approval stays typed-only');
+  assert.match(skill('naqsha:build').hookSpecificOutput.permissionDecisionReason, /Only the user can approve a plan, by sending \/naqsha:build/, 'building a draft approves it, so it stays typed-only');
+  assert.ok(denied(skill('naqsha:build')), 'approval stays typed-only');
 
   writePlan(p.root, 'login');
-  p.cmd('approve');
+  p.cmd('build');
   assert.match(skill('naqsha:build').hookSpecificOutput.additionalContext, /building the approved plan in docs\/plans\/login/);
   assert.match(skill('naqsha:build', 'nope please').hookSpecificOutput.permissionDecisionReason, /No approved, unfinished plan at docs\/plans\/nope/);
 });
@@ -382,7 +383,7 @@ test('plans stay out of a docs folder that is published', () => {
   assert.equal(p.write('plans/login/plan.js'), null);
   assert.ok(denied(p.write('docs/plans/login/plan.js')));
   writePlan(p.root, 'login', {}, 'plans');
-  assert.match(p.cmd('approve').hookSpecificOutput.additionalContext, /plans\/login/);
+  assert.match(p.cmd('build').hookSpecificOutput.additionalContext, /plans\/login/);
 });
 
 test('the plans folder can be set, but never to a folder with code in it', () => {
@@ -434,8 +435,8 @@ test('a paused build can be resumed by name', () => {
   const p = project();
   p.cmd('plan');
   writePlan(p.root, 'login');
-  p.cmd('approve');
-  refusal(p.cmd('approve', 'login'), 'an approved plan is not approved again');
+  p.cmd('build');
+  assert.match(p.cmd('build', 'login').hookSpecificOutput.additionalContext, /building the approved plan in docs\/plans\/login/, 'an approved plan resumes, never approved again');
 
   const drafting = p.cmd('plan', 'next thing').hookSpecificOutput.additionalContext;
   assert.match(drafting, /docs\/plans\/login is paused/);
@@ -445,7 +446,7 @@ test('a paused build can be resumed by name', () => {
   assert.equal(p.state().paused, 'docs/plans/login', 'kept across prompts');
 
   writePlan(p.root, 'search');
-  assert.match(p.cmd('approve').hookSpecificOutput.additionalContext, /approved "Test plan" \(docs\/plans\/search\).*\/naqsha:build login/);
+  assert.match(p.cmd('build').hookSpecificOutput.additionalContext, /approved "Test plan" \(docs\/plans\/search\).*\/naqsha:build login/);
   assert.match(p.cmd('build').hookSpecificOutput.additionalContext, /docs\/plans\/search/);
 
   assert.match(p.cmd('build', 'login').hookSpecificOutput.additionalContext, /docs\/plans\/login/);
@@ -463,7 +464,7 @@ test('a finished build is not reported as paused', () => {
   const p = project();
   p.cmd('plan');
   writePlan(p.root, 'login');
-  p.cmd('approve');
+  p.cmd('build');
   writePlan(p.root, 'login', { meta: { title: 'Test plan', slug: 'login', status: 'done' } });
   assert.doesNotMatch(p.cmd('plan', 'next').hookSpecificOutput.additionalContext, /paused/);
 });
@@ -486,16 +487,16 @@ test('Bash changes are caught outside git too', () => {
 
 test('approval is refused while the plan is incomplete', () => {
   const p = project();
-  refusal(p.cmd('approve'), 'nothing drafted yet');
+  assert.match(p.cmd('build').reason, /No plan to build\. Draft one with \/naqsha:plan/, 'nothing drafted yet');
   p.cmd('plan');
-  assert.match(refusal(p.cmd('approve')), /No draft plan/);
+  assert.match(refusal(p.cmd('build')), /No draft plan/);
 
   writePlan(p.root, 'login', {
     questions: [{ id: 'Q1', status: 'answered' }, { id: 'Q2', status: 'open' }],
     decisions: [{ id: 'D1', status: 'open' }, { id: 'D2', status: 'decided' }],
     steps: [{ id: 'S1' }],
   });
-  const out = p.cmd('approve');
+  const out = p.cmd('build');
   refusal(out);
   assert.match(refusal(out), /unanswered questions: Q2\b/);
   assert.match(refusal(out), /open decisions: D1\b/);
@@ -504,19 +505,19 @@ test('approval is refused while the plan is incomplete', () => {
   assert.equal(p.state().phase, 'drafting');
 
   writePlan(p.root, 'empty', { decisions: { na: 'nothing to decide' }, steps: [] });
-  assert.match(refusal(p.cmd('approve', 'empty')), /no implementation steps/);
+  assert.match(refusal(p.cmd('build', 'empty')), /no implementation steps/);
 
   writePlan(p.root, 'noprior', { priorArt: [] });
-  assert.match(refusal(p.cmd('approve', 'noprior')), /no prior art/);
+  assert.match(refusal(p.cmd('build', 'noprior')), /no prior art/);
   writePlan(p.root, 'blankna', { priorArt: { na: ' ' } });
-  assert.match(refusal(p.cmd('approve', 'blankna')), /no prior art/);
+  assert.match(refusal(p.cmd('build', 'blankna')), /no prior art/);
 
   fs.writeFileSync(path.join(p.root, 'docs', 'plans', 'login', 'plan.js'), 'window.NAQSHA = {oops};');
-  assert.match(refusal(p.cmd('approve', 'login')), /could not be read/);
+  assert.match(refusal(p.cmd('build', 'login')), /could not be read/);
 
   // An explicit "searched, found nothing" is accepted (this one approves).
   writePlan(p.root, 'searched', { priorArt: { na: 'Searched GitHub, npm and vendor docs for X; nothing comparable' } });
-  approved(p.cmd('approve', 'searched'));
+  approved(p.cmd('build', 'searched'));
 });
 
 test('approval is refused until security and modules are pinned down', () => {
@@ -524,7 +525,7 @@ test('approval is refused until security and modules are pinned down', () => {
   p.cmd('plan');
   const refused = (overrides, why) => {
     writePlan(p.root, 'x', overrides);
-    const out = p.cmd('approve', 'x');
+    const out = p.cmd('build', 'x');
     refusal(out, String(why));
     assert.match(refusal(out), why);
   };
@@ -545,10 +546,10 @@ test('approval is refused until security and modules are pinned down', () => {
     security: { threats: [{ id: 'T1', acceptedBy: 'user', acceptedReason: 'Internal tool behind VPN; revisit before launch' }] },
     architecture: { style: { existing: 'x' }, components: [{ name: 'existing router' }] },
   });
-  approved(p.cmd('approve', 'ok'));
+  approved(p.cmd('build', 'ok'));
   p.cmd('plan');
   writePlan(p.root, 'local', { security: { na: 'Renames a CLI flag; no new data flows' } });
-  approved(p.cmd('approve', 'local'));
+  approved(p.cmd('build', 'local'));
 });
 
 test('approval is refused until every step says which failing tests it starts from', () => {
@@ -558,7 +559,7 @@ test('approval is refused until every step says which failing tests it starts fr
   const checks = [{ check: 'Secret scan', command: 'gitleaks git' }];
   const refused = (overrides, why) => {
     writePlan(p.root, 'x', overrides);
-    const out = p.cmd('approve', 'x');
+    const out = p.cmd('build', 'x');
     refusal(out, String(why));
     assert.match(refusal(out), why);
   };
@@ -574,13 +575,13 @@ test('approval is refused until every step says which failing tests it starts fr
 
   // A step with nothing a test can state first says why.
   writePlan(p.root, 'ok', { steps: [step({ tests: { na: 'Adds the CI workflow; proven by its first run' } })] });
-  approved(p.cmd('approve', 'ok'));
+  approved(p.cmd('build', 'ok'));
   p.cmd('plan');
   writePlan(p.root, 'lib', { testing: { seams: [{ seam: 'parse()' }], runIt: { na: 'A library: its examples run in CI' }, securityChecks: checks } });
-  approved(p.cmd('approve', 'lib'));
+  approved(p.cmd('build', 'lib'));
   p.cmd('plan');
   writePlan(p.root, 'ok', { steps: [step({ tests: { na: 'Adds the CI workflow; proven by its first run' } })] });
-  approved(p.cmd('approve', 'ok'));
+  approved(p.cmd('build', 'ok'));
 });
 
 test('approval is refused while the design rests on assumptions', () => {
@@ -588,7 +589,7 @@ test('approval is refused while the design rests on assumptions', () => {
   p.cmd('plan');
   const refused = (overrides, why) => {
     writePlan(p.root, 'x', overrides);
-    const out = p.cmd('approve', 'x');
+    const out = p.cmd('build', 'x');
     refusal(out, String(why));
     assert.match(refusal(out), why);
   };
@@ -611,10 +612,10 @@ test('approval is refused while the design rests on assumptions', () => {
     testing: { seams: [{ seam: 'api' }], runIt: { start: 'npm start', drive: 'http' }, acceptance: [{ id: 'A1', text: 'x' }], securityChecks: [{ check: 'c', command: 'c' }] },
     architecture: { style: { decision: 'D1' } },
   });
-  approved(p.cmd('approve', 'ok'));
+  approved(p.cmd('build', 'ok'));
   p.cmd('plan');
   writePlan(p.root, 'small', { requirements: { nonFunctional: { na: 'Copy change on one page; no quality affected' } }, architecture: { na: 'No structural change' } });
-  approved(p.cmd('approve', 'small'));
+  approved(p.cmd('build', 'small'));
 });
 
 test('in an existing codebase, approval needs who relies on what changes', () => {
@@ -624,7 +625,7 @@ test('in an existing codebase, approval needs who relies on what changes', () =>
   const change = extra => ({ change: 'requestReset(email) returns a promise', searched: 'grep -rn requestReset src test', outside: 'none: not exported', users: [{ where: 'src/routes/auth.js:40', step: 'S1' }], ...extra });
   const refused = (overrides, why) => {
     writePlan(p.root, 'x', { context, impact: [change()], dependencies: [], ...overrides });
-    const out = p.cmd('approve', 'x');
+    const out = p.cmd('build', 'x');
     refusal(out, String(why));
     assert.match(refusal(out), why);
   };
@@ -639,13 +640,13 @@ test('in an existing codebase, approval needs who relies on what changes', () =>
 
   writePlan(p.root, 'ok', { context, dependencies: [{ name: 'dayjs', version: '1.11.13', overlap: 'none: package.json has no date library' }],
     impact: [change({ users: [{ where: 'src/routes/auth.js:40', step: 'S1' }, { where: 'src/jobs/remind.js:12', ok: 'awaits already' }] })] });
-  approved(p.cmd('approve', 'ok'));
+  approved(p.cmd('build', 'ok'));
   p.cmd('plan');
   writePlan(p.root, 'additive', { context, impact: { na: 'Adds a new route and module; changes nothing existing' } });
-  approved(p.cmd('approve', 'additive'));
+  approved(p.cmd('build', 'additive'));
   p.cmd('plan');
   writePlan(p.root, 'newapp', { context: { na: 'new app' } });
-  approved(p.cmd('approve', 'newapp'), 'a new app has nothing to break');
+  approved(p.cmd('build', 'newapp'), 'a new app has nothing to break');
 });
 
 test('a design is gated like a plan, and approved on what the user can see', () => {
@@ -675,7 +676,7 @@ test('a design is gated like a plan, and approved on what the user can see', () 
   });
   const refused = (overrides, why) => {
     writePlan(p.root, 'x', design(overrides));
-    out = p.cmd('approve', 'x');
+    out = p.cmd('build', 'x');
     refusal(out, String(why));
     assert.match(refusal(out), why);
   };
@@ -705,11 +706,11 @@ test('a design is gated like a plan, and approved on what the user can see', () 
   refused({ ...existing, current: {} }, /current design system isn't recorded/);
   refused({ ...existing, impact: undefined }, /no impact map/);
   writePlan(p.root, 'x', design(existing));
-  approved(p.cmd('approve', 'x'), 'a complete refine of an existing product is approved');
+  approved(p.cmd('build', 'x'), 'a complete refine of an existing product is approved');
   p.cmd('design');
 
   writePlan(p.root, 'x', design({ priorArt: [] }));
-  out = p.cmd('approve', 'x');
+  out = p.cmd('build', 'x');
   approved(out, 'a design is not held to the backend plan\'s sections');
   assert.equal(p.write('src/app.js'), null, 'approved: unlocked for building');
 });
@@ -717,10 +718,10 @@ test('a design is gated like a plan, and approved on what the user can see', () 
 test('approval unlocks the project and marks the plan', () => {
   const p = project();
   p.cmd('plan');
-  assert.equal(p.cmd('build').decision, 'block', 'no build before approval');
+  assert.match(approvalText(p.cmd('build')), /^Naqsha: NOT approved; nothing was unlocked\. No draft plan was found/, 'no build before there is a plan to approve');
   writePlan(p.root, 'login');
 
-  const out = p.cmd('approve');
+  const out = p.cmd('build');
   assert.match(out.hookSpecificOutput.additionalContext, /approved "Test plan"/);
   const s = p.state();
   assert.equal(s.phase, 'approved');
@@ -746,7 +747,7 @@ test('after a compaction, Claude is told what to reload', () => {
   assert.match(drafting, /just compacted: re-read \S+[\\/]skills[\\/]plan[\\/]SKILL\.md/);
   assert.doesNotMatch(p.run({ hook_event_name: 'SessionStart', source: 'resume' }).hookSpecificOutput.additionalContext, /compacted/);
   writePlan(p.root, 'login');
-  p.cmd('approve');
+  p.cmd('build');
   const building = p.run({ hook_event_name: 'SessionStart', source: 'compact' }).hookSpecificOutput.additionalContext;
   assert.match(building, /skills[\\/]build[\\/]SKILL\.md and its always-loaded references/);
   assert.ok(!building.includes('${'), 'paths are real, not unexpanded variables');
@@ -783,7 +784,7 @@ test('no turn that worked on a step ends without a checkpoint', () => {
   assert.equal(stop(), null, 'not while planning');
 
   writePlan(p.root, 'login');
-  p.cmd('approve');
+  p.cmd('build');
   const file = path.join(p.root, 'docs', 'plans', 'login', 'plan.js');
   const tool = (args, input) => execFileSync('node', [path.join(__dirname, '..', 'scripts', 'plan-tool.js'), args[0], file, ...args.slice(1)], { input, encoding: 'utf8' });
   tool(['set-meta'], '{"status":"building"}');
@@ -863,7 +864,7 @@ test('a compaction is told what to keep, and the step in progress gets its facts
   assert.match(drafting, /Drop what is on disk: file contents, diffs, test and build output/);
 
   writePlan(p.root, 'login');
-  p.cmd('approve');
+  p.cmd('build');
   const file = path.join(p.root, 'docs', 'plans', 'login', 'plan.js');
   const tool = (args, input) => execFileSync('node', [path.join(__dirname, '..', 'scripts', 'plan-tool.js'), args[0], file, ...args.slice(1)], { input, encoding: 'utf8' });
   tool(['set-meta'], '{"status":"building","buildMode":"crew"}');
@@ -896,7 +897,7 @@ test('session start reminds Claude of the phase', () => {
   p.cmd('plan');
   assert.match(p.run({ hook_event_name: 'SessionStart' }).hookSpecificOutput.additionalContext, /being drafted/);
   writePlan(p.root, 'login');
-  p.cmd('approve');
+  p.cmd('build');
   assert.match(p.run({ hook_event_name: 'SessionStart' }).hookSpecificOutput.additionalContext, /\/naqsha:build/);
 });
 
@@ -980,9 +981,144 @@ test('approval needs the guards that make the plan\'s likely mistakes fail the b
   const p = project();
   p.cmd('plan');
   writePlan(p.root, 'login', { guards: undefined });
-  assert.match(refusal(p.cmd('approve')), /no guards \(guards: the checks that make/);
+  assert.match(refusal(p.cmd('build')), /no guards \(guards: the checks that make/);
   writePlan(p.root, 'login', { guards: [{ id: 'G1', prevents: 'x', tool: 'eslint', rule: 'no-restricted-imports', check: 'npm run lint', step: 'S9' }] });
-  assert.match(refusal(p.cmd('approve')), /guards without what they prevent, the tool, the rule, the check that runs them and the step that adds them: G1/);
+  assert.match(refusal(p.cmd('build')), /guards without what they prevent, the tool, the rule, the check that runs them and the step that adds them: G1/);
   writePlan(p.root, 'login', { guards: { na: 'A copy change: nothing for a check to hold' } });
-  approved(p.cmd('approve'), 'an explained na is an answer');
+  approved(p.cmd('build'), 'an explained na is an answer');
+});
+
+test("a design's screenshots don't stop the next plan from starting", () => {
+  const p = project();
+  p.cmd('design');
+  writePlan(p.root, 'dash', { meta: { title: 'Dash', slug: 'dash', kind: 'design', status: 'draft' } });
+  fs.mkdirSync(path.join(p.root, 'docs', 'plans', 'dash', 'shots'));
+  fs.writeFileSync(path.join(p.root, 'docs', 'plans', 'dash', 'shots', 'SC1-default-phone.png'), '');
+  assert.match(approvalText(p.cmd('plan', 'the backend')), /planning phase/);
+});
+
+test('a plan with no context is refused, so an existing codebase never skips its impact map', () => {
+  const p = project();
+  p.cmd('plan');
+  writePlan(p.root, 'login', { context: undefined });
+  assert.match(refusal(p.cmd('build')), /no context/);
+});
+
+test('a finished plan is not built again, and help says it is done', () => {
+  const p = project();
+  p.cmd('plan');
+  writePlan(p.root, 'login');
+  p.cmd('build');
+  const file = path.join(p.root, 'docs', 'plans', 'login', 'plan.js');
+  const plan = require(HOOK).readPlan(file);
+  plan.meta.status = 'done';
+  fs.writeFileSync(file, `window.NAQSHA = ${JSON.stringify(plan)};\n`);
+  assert.match(p.cmd('build').reason, /already built and done.*\/naqsha:plan/);
+  assert.match(approvalText(p.cmd('help')), /docs\/plans\/login, is built and done; nothing is in progress/);
+});
+
+test('what the user sent from the page while no wait was running reaches Claude, recorded', () => {
+  const p = project();
+  p.cmd('plan');
+  writePlan(p.root, 'login', { questions: [{ id: 'Q1', status: 'open' }] });
+  const box = path.join(p.root, 'docs', 'plans', 'login', 'inbox');
+  const send = (name, answers) => { fs.mkdirSync(box, { recursive: true }); fs.writeFileSync(path.join(box, name), JSON.stringify({ answers, comments: [], message: '' })); };
+
+  // A wait that is running collects it itself.
+  send('1-a.json', [{ id: 'Q1', choice: ['Yes'], text: '', note: '' }]);
+  fs.writeFileSync(path.join(box, 'wait.pid'), String(process.pid));
+  assert.equal(p.prompt(), null);
+  fs.rmSync(path.join(box, 'wait.pid'));
+
+  const ctx = approvalText(p.prompt());
+  assert.match(ctx, /sent this from a naqsha page while no wait was collecting it/);
+  assert.match(ctx, /"recorded": \[\s*"Q1"\s*\]/);
+  assert.deepEqual(fs.readdirSync(box), [], 'delivered once');
+  assert.equal(require(HOOK).readPlan(path.join(p.root, 'docs', 'plans', 'login', 'plan.js')).questions[0].status, 'answered');
+
+  // Sent while Claude's turn ran: the turn goes on with it.
+  send('2-b.json', [{ id: 'Q9', choice: ['x'], text: '', note: '' }]);
+  const stop = p.run({ hook_event_name: 'Stop' });
+  assert.equal(stop.decision, 'block');
+  assert.match(stop.reason, /"notRecorded"/);
+  assert.equal(p.run({ hook_event_name: 'Stop' }), null, 'nothing left, so the turn ends');
+});
+
+test('/naqsha:build inside a sentence approves nothing, and Claude is told how to get there', () => {
+  const p = project();
+  p.cmd('plan');
+  writePlan(p.root, 'login', { decisions: [{ id: 'D1', status: 'open', recommendation: 'A' }] });
+  const ctx = approvalText(p.run({ hook_event_name: 'UserPromptSubmit', prompt: 'use recommended /naqsha:build' }));
+  assert.match(ctx, /wrote \/naqsha:build inside a message, so it did not run.*plan-tool\.js recommend.*send \/naqsha:build on its own/);
+  assert.equal(p.state().phase, 'drafting');
+  assert.equal(p.run({ hook_event_name: 'UserPromptSubmit', prompt: '/naqsha:build' }), null, 'the command itself is handled as a command');
+});
+
+function notification(p, input, env = {}) {
+  const r = spawnSync('node', [HOOK], {
+    input: JSON.stringify({ cwd: p.root, hook_event_name: 'Notification', ...input }),
+    env: { ...process.env, CLAUDE_PROJECT_DIR: p.root, HOME: os.tmpdir(), NAQSHA_NOTIFY_COMMAND: '', SSH_CONNECTION: '1', ...env },
+    encoding: 'utf8',
+  });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout ? JSON.parse(r.stdout) : null;
+}
+
+test('the user is notified when a plan or build waits on them, and not while its work runs on', () => {
+  const p = project();
+  assert.equal(notification(p, { notification_type: 'idle_prompt' }), null, 'no plan, no notification');
+  p.cmd('plan');
+  writePlan(p.root, 'login', { questions: [{ id: 'Q1', status: 'open' }], decisions: [{ id: 'D1', status: 'open' }, { id: 'D2', status: 'decided' }] });
+  p.run({ hook_event_name: 'Stop' });
+  const idle = notification(p, { notification_type: 'idle_prompt', message: 'Claude is waiting for your input' });
+  assert.match(idle.terminalSequence, /^\x1b\]777;notify;naqsha · Test plan;The plan waits on you: 1 question and 1 decision open\. Answer on the page or in the terminal\.\x07$/);
+  assert.match(notification(p, { notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' }).terminalSequence, /needs your permission to use Bash/);
+  assert.equal(notification(p, { notification_type: 'auth_success' }), null);
+
+  // A turn that ended with a worker still running isn't waiting on the user.
+  p.run({ hook_event_name: 'Stop', background_tasks: [{ id: 'a1', type: 'subagent', status: 'running' }], session_crons: [] });
+  assert.equal(notification(p, { notification_type: 'idle_prompt' }), null);
+  assert.ok(notification(p, { notification_type: 'permission_prompt', message: 'x' }), 'a permission prompt still calls them');
+  p.run({ hook_event_name: 'Stop', background_tasks: [{ id: 'a1', type: 'subagent', status: 'completed' }], session_crons: [] });
+  assert.ok(notification(p, { notification_type: 'idle_prompt' }), 'once it finished, it is waiting again');
+
+  fs.mkdirSync(path.join(p.root, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(p.root, '.claude', 'naqsha.json'), '{"notify": false}');
+  assert.equal(notification(p, { notification_type: 'idle_prompt' }), null, 'turned off');
+});
+
+test('a notification goes to the command the user named', { skip: process.platform === 'win32' }, () => {
+  const p = project();
+  p.cmd('plan');
+  writePlan(p.root, 'login', {});
+  const log = path.join(p.root, 'notified.txt');
+  const cmd = path.join(p.root, 'notify.sh');
+  fs.writeFileSync(cmd, `#!/bin/sh\nprintf '%s|%s' "$1" "$2" > "${log}"\n`, { mode: 0o755 });
+  assert.equal(notification(p, { notification_type: 'elicitation_dialog', message: 'Claude asks: which one?' }, { NAQSHA_NOTIFY_COMMAND: cmd }), null);
+  const until = Date.now() + 5000;
+  while (!fs.existsSync(log) && Date.now() < until) spawnSync('sleep', ['0.05']);
+  assert.equal(fs.readFileSync(log, 'utf8'), 'naqsha · Test plan|Claude asks: which one?');
+});
+
+test('the build skill knows every message the hook starts a build with', () => {
+  const skill = fs.readFileSync(path.join(__dirname, '..', 'skills', 'build', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
+  const src = fs.readFileSync(HOOK, 'utf8');
+  for (const start of ['Naqsha: building the approved plan in', 'Naqsha: the user approved', 'Naqsha: the approved plan']) {
+    assert.ok(src.includes(start), `the hook still says "${start}"`);
+    assert.ok(skill.includes(`"${start}`), `the build skill names "${start}", or it would stop a build the hook let through`);
+  }
+});
+
+test('/naqsha:build on a draft approves it with the same checks, so one command goes from draft to building', () => {
+  const p = project();
+  p.cmd('plan');
+  writePlan(p.root, 'login', { decisions: [{ id: 'D1', question: 'Q?', status: 'open' }] });
+  assert.match(approvalText(p.cmd('build')), /^Naqsha: NOT approved; nothing was unlocked\.[\s\S]*D1[\s\S]*send \/naqsha:build again/, 'the same gate as approve');
+  assert.equal(p.state().phase, 'drafting');
+  writePlan(p.root, 'login');
+  assert.match(approvalText(p.cmd('build')), /^Naqsha: the user approved "Test plan"/);
+  assert.equal(p.state().phase, 'approved');
+  assert.equal(p.write('src/app.js'), null, 'unlocked');
+  assert.match(p.cmd('build').hookSpecificOutput.additionalContext, /building the approved plan in docs\/plans\/login/, 'and later it resumes');
+  assert.ok(p.bash('claude -p "/naqsha:build"').hookSpecificOutput.permissionDecision === 'deny', 'not through claude from Bash');
 });

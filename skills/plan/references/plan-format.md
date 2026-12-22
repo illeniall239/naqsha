@@ -32,7 +32,7 @@ instead of content. A section left empty without `na` shows as unfinished.
     "effort": "standard",            // "light" | "standard" | "thorough"; asked at plan start; scales research,
                                     // independent review and app runs, never the gate, security or test-first
     "buildMode": null,               // "solo" | "crew"; asked at build start
-    "crewParallel": null             // crew mode: 1 to 4 steps at once
+    "crewParallel": null             // crew mode: 1 to 4 steps at once; unset is 2. 1 when tests share a database, ports or files
   },
 
   "questions": [{                    // what only the user can tell you; answered on the page or in chat
@@ -40,11 +40,12 @@ instead of content. A section left empty without `na` shows as unfinished.
     "phase": "Scale",                 // short title grouping 2 to 6 related items; the page shows one phase at a time
     "question": "How many users reset a password on a busy day?",
     "why": "Decides whether the provider's free tier is enough",   // what the answer changes
-    "options": ["Under 100", "100 to 10,000", "More than 10,000"],  // optional; leave out for free text
+    "options": ["Under 100", "100 to 10,000", "More than 10,000"],  // optional, plain strings; leave out for free text
     "multiple": false,              // true: more than one option can be picked
     "recommendation": "Under 100",  // optional, must be one of the options
     "status": "open",               // open | answered. Approval is refused while any is open.
-    "answer": null,                 // { "choice": ["..."], "text": "", "note": "" }, the user's words
+    "answer": null,                 // { "choice": ["..."], "text": "", "note": "" }, the user's words; a page
+                                    // send is recorded here by serve.js wait (or the hook) as they gave it
     "followUpOf": "Q3"              // optional: the answered question (or decision) this follows up on.
                                     // A follow-up is a new question with the next free id; an answered
                                     // question is never reopened, and an open one never changes id
@@ -283,7 +284,7 @@ instead of content. A section left empty without `na` shows as unfinished.
 ## Rules the page and hook rely on
 
 - `meta.status` is `draft` while planning. Never set it to `approved`; the hook does that
-  when the user runs `/naqsha:approve`. During the build set `building`, then `done`.
+  when the user approves it with `/naqsha:build`. During the build set `building`, then `done`.
 - Approval is refused while a non-functional requirement lacks a `measure`, a `source` of
   `user`, `repo` or `research`, or a `verifiedBy` naming existing steps or acceptance
   criteria, or while `architecture.style` is missing (it must name an existing decided
@@ -296,6 +297,13 @@ instead of content. A section left empty without `na` shows as unfinished.
   `responsibility` or `interface`.
 - Approval is refused while `priorArt` is empty (a list with entries, or `na` naming what was
   searched), while any question is not `answered` or any decision is not `decided`, or any step lacks a `doneWhen`.
+- Approval is refused while `context` is missing (`na` for a new app), and, in an existing
+  codebase, while `impact` is missing (or an entry lacks its `change`, `searched`, `outside`,
+  or a `step` or `ok` for each user), or a new dependency lacks its `overlap`.
+- Approval is refused while `guards` is empty (or `na` with a reason), or a guard lacks what
+  it `prevents`, its `tool`, `rule` and `check`, or an existing `step` that adds it (unless
+  it is already `added`).
+- An `na` needs its reason: `{ "na": "" }` counts as missing.
 - Ids are stable: `Q` questions, `F`/`N` requirements, `D` decisions, `T` threats, `S` steps, `A`
   acceptance. Refer to them across sections ("see D2") instead of repeating text.
 - After approval, changes go in `changelog` with `by` naming who decided.

@@ -2,7 +2,7 @@
   "hooks": {
     "UserPromptExpansion": [
       {
-        "matcher": "^naqsha:(plan|design|approve|build|learn|review|help|demo)$",
+        "matcher": "^naqsha:(plan|design|build|learn|review|help|demo)$",
         "hooks": [
           {
             "type": "command",
@@ -99,6 +99,21 @@
               "${CLAUDE_PLUGIN_ROOT}/scripts/hook.js"
             ],
             "timeout": 30
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "matcher": "idle_prompt|permission_prompt|elicitation_dialog|agent_needs_input",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/hook.js"
+            ],
+            "timeout": 10
           }
         ]
       }

@@ -13,7 +13,8 @@ export function sampleOf(first: Sample | null | undefined, value: number, max: n
 export function lastLine(text: string): string;
 export function fill(p: Progress | null): { value: number; max: number } | null;
 export function shorten(text: unknown, max?: number): string;
-export function buildStep(plan: unknown): { title: string; done: number; total: number; step: string } | null;
+export function buildStep(plan: unknown): { title: string; done: number; total: number; step: string; left: string } | null;
+export function timeLeft(plan: unknown): string;
 export function parsePlan(text: unknown): unknown;
 export function planProgress(plan: unknown): { title: string; answered: number; questions: number; decided: number; decisions: number } | null;
 export type TaskItem = { id: string; subject: string; status: string; activeForm?: string };

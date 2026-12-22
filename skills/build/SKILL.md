@@ -1,6 +1,6 @@
 ---
 name: build
-description: Build an approved naqsha plan step by step, keeping its page current and taking any change to the plan back to the user. Run as /naqsha:build to start or resume.
+description: Approve the naqsha plan being drafted and build it step by step, keeping its page current and taking any change to the plan back to the user. Run as /naqsha:build to approve and start, or to resume.
 argument-hint: "[plan-folder]"
 disable-model-invocation: true
 ---
@@ -60,9 +60,17 @@ to find a library's latest version or search a large codebase for `file:line` an
 
 ## Working with the plan
 
-The hook context above names the plan folder ("Naqsha: building the approved plan in…"). If
-that message isn't there, the build wasn't checked: stop, and ask the user to send
-`/naqsha:build` as a message of its own. Don't read or rewrite the whole `plan.js` for
+The hook context above names the plan: "Naqsha: building the approved plan in…", or
+"Naqsha: the user approved…" when `/naqsha:build` approved a draft, or "Naqsha: the
+approved plan … is being built" after a compaction or in a new session. If none of these
+is there, the build wasn't checked: stop, and ask the user to send `/naqsha:build` as a
+message of its own.
+
+`/naqsha:build` on a draft is the user's approval. If the hook says "Naqsha: NOT
+approved", nothing was unlocked: don't build. Fix each gap that is yours in `plan.js`, run
+`T check <plan>/plan.js` until it says Ready, name in plain words any question or decision
+only the user can answer (and where on the page), and tell them in a line or two that
+`/naqsha:build` will go through now. Never set the plan's status yourself. Don't read or rewrite the whole `plan.js` for
 each step; it grows large. Use the plan tool (`T` below is
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/plan-tool.js"`):
 
@@ -75,7 +83,15 @@ each step; it grows large. Use the plan tool (`T` below is
 - `T set-meta <plan>/plan.js` with `{"status": "building"}`, `{"buildReview": "pause"}` or
   `{"autoCompact": "off"}`.
 - `T checkpoint <plan>/plan.js S3` with JSON on stdin: `{"did": "...", "red": "...",
-  "next": "...", "files": [...], "open": [...]}`. Where you are inside the step.
+  "next": "...", "files": [...], "open": [...]}`. Where you are inside the step. With no
+  step, your own place between steps (crew mode: what landed, which agents run).
+
+Any JSON can be the last argument instead of stdin (`T update-step <plan>/plan.js S3
+'{"status": "done"}'`): no heredocs or helper scripts to build it.
+
+When the user asks how long, answer from `T status`: its "Time left" is measured from
+this build's own steps. Before two steps are measured there is no figure; say so, and
+how many steps are left.
 
 ## Memory across compactions and sessions
 
@@ -83,7 +99,8 @@ The context can be compacted, or the session can end, in the middle of a step. T
 carry the work across:
 
 - **Checkpoints.** Write one whenever losing the context would cost you your place: after
-  each red and each green in the test-first loop, before starting the app or a long command,
+  each green in the test-first loop (in the same command as the test run, not a call of its
+  own; in crew mode a worker's commits are its checkpoints), before starting the app or a long command,
   before handing the step to the reviewer, and when you stop to wait for the user. Say what
   you just did, which test is red, the next concrete action, the files in progress, and any
   open question. It's cleared when the step is set done. After a compaction or a resume,
@@ -138,7 +155,7 @@ the count of actions is most of the build's time. Fewer, fuller actions, the sam
   calls as the tool allows.
 - **Slow checks run in the background** (above) while you write the next test or the
   notes, never as a wait.
-- **Slow suites at standard effort.** A suite that needs a device, an emulator or a
+- **Slow suites at light and standard effort.** A suite that needs a device, an emulator or a
   browser (instrumented tests, end-to-end suites) runs for the step's own tests on one
   target every step; the whole slow suite on every target runs every third step that
   touches it, and at the finish. At `thorough` it runs whole every step. Fast unit and
@@ -163,12 +180,14 @@ the count of actions is most of the build's time. Fewer, fuller actions, the sam
 - If `meta.buildMode` isn't set, ask how the steps should be built, and record it with
   `T set-meta`:
   - **Solo:** you build every step in this session. Fine for a short plan.
-  - **Crew, one step at a time:** a fresh worker agent builds each step in its own git
-    worktree; you coordinate, review and land. Your context stays small however long the
-    plan is. Steps land as merge commits on a build branch. Recommended for longer plans.
-  - **Crew in parallel:** the same, with up to `crewParallel` (2 to 4) steps at once when
-    they share no files. Only when the tests share no database, ports or files; it costs
-    more tokens at the same time.
+  - **Crew (Recommended for longer plans):** a fresh worker agent builds each step in its
+    own git worktree, two steps at once when they share no files; you coordinate, review
+    and land. Your context stays small however long the plan is, and the build takes
+    about as long as its longest chain of steps rather than all of them end to end. Steps
+    land as merge commits on a build branch. It costs more tokens at the same moment.
+    Before offering it, check the tests: if two runs would share a database, ports or
+    files, offer crew one step at a time (`crewParallel` 1) and say why. Up to 4 at once
+    (`crewParallel`) if the user asks.
   Crew mode costs a worker per step on top of the coordinator, so don't offer it at `light`
   effort; build solo.
 - Auto-compaction is on by default: the hook sets this project's sessions to compact at
@@ -176,8 +195,9 @@ the count of actions is most of the build's time. Fewer, fuller actions, the sam
   (say so in one line). The PreCompact hook tells each compaction what to keep, and the
   build picks up from plan.js. If the user wants it off: `T set-meta` with
   `{"autoCompact": "off"}`, which is remembered.
-  In crew mode, read `${CLAUDE_SKILL_DIR}/references/crew.md` and follow its loop instead
-  of "Each step" below; workers follow "Each step" themselves.
+- In crew mode, read `${CLAUDE_SKILL_DIR}/references/crew.md` and follow its loop instead
+  of "Each step" below; workers follow "Each step" themselves. The baselines below are
+  yours to take, before the first worker starts.
 - Read `<plans>/LEARNINGS.md` if it exists.
 - If this is the first step, take the baseline in `run-like-a-user.md`: start the app as
   `testing.runIt` says and walk one existing flow, before changing anything. Report anything
@@ -210,7 +230,8 @@ it says before anything else, and tell them in one line what you did:
   everything else in the step's notes as left open, then land the step without another
   round.
 - **move the rest to a later step:** have the worker commit what passes and report. Add a
-  new step right after this one with what's left (its detail, files and tests), with a
+  new step right after this one with what's left (its detail, files and tests), its id
+  this one's with a letter (`S5` leaves `S5b`, so no later id changes), with a
   changelog entry `by: "user"`, land what's done, and carry on. Nothing the plan's
   security section or acceptance criteria need is dropped; it moves.
 
@@ -260,6 +281,10 @@ Nothing waits for the answer: if the user doesn't press, the build goes on.
      disabled test), read its history: `git log -L <start>,<end>:<file>` or `git blame`, then
      the commit message and any issue it links. If it guards against something real, keep
      the guard. Say what you found in the notes.
+   - **Before asking the user to do something** (run a migration, start a service, create
+     a test account), check whether you can do it yourself with what the project already
+     has: its scripts, a local stand-in, the CLI and credentials it uses. Ask only for what
+     needs them: an account, a real device, a payment, a key you don't have.
    - **Problems that were already there:** a bug, a vulnerability or a smell in code the step
      touches but doesn't need to change is reported, not fixed on the side. Add it to the
      notes as `found:` with `file:line` and why it matters, and tell the user when you report
@@ -271,9 +296,12 @@ Nothing waits for the answer: if the user doesn't press, the build goes on.
    read the output. With a baseline, a check passes when it adds nothing to the baseline:
    no failing test, finding or warning that wasn't already there, and no new warning in a
    file the step touched. Compare by name, not by count, so a new failure can't hide behind
-   an old one that went away. If the step changes anything a user, client or operator sees, run the
-   app and walk the flows it changed, unhappy paths included, as `run-like-a-user.md`
-   says. At `light` effort, the app is walked at the baseline and the finish only. A
+   an old one that went away. When the working set's "Walk the app" says so, run the app
+   and walk the flows changed since the last walk, unhappy paths included, through the
+   verify command, as `run-like-a-user.md` says. A user-facing step it doesn't walk still
+   adds its flows to the verify command, so the next walk covers them. In crew mode the
+   worker only adds the flows: the coordinator runs the app, the walk and the device or
+   emulator suites after landing (`crew.md`). A
    security finding is fixed, or shown to be a false positive with a concrete reason; it is
    never left open, and never silenced without the user's say-so. Put the evidence in the step's `notes`
    with `T update-step` and `notesAppend`: commands, result lines, commit if any. Record each check as exactly one of these:
@@ -301,14 +329,17 @@ Nothing waits for the answer: if the user doesn't press, the build goes on.
    it finds. Add the guards the plan assigns to this step (`guards.md`), each with its test
    and inside the lint or check command.
 6. If the working set says the step needs an independent review, get it as
-   `independent-review.md` describes: a fresh reviewer, its blocking findings fixed
-   (test-first) or rebutted with evidence, rounds until it passes, and anything still
-   disputed after three rounds brought to the user. If it doesn't, your own review in 5 is
+   `independent-review.md` describes, at the depth the working set gives: a fresh
+   reviewer, and its blocking findings fixed (test-first) or rebutted with evidence. At
+   light and standard that is one round: you check each fix yourself (it comes with a test
+   that fails without it), and only a security fix goes back to the reviewer, once. At
+   thorough, rounds until it passes, up to three. Anything still disputed goes to the user.
+   If it doesn't need one, your own review in 5 is
    the check. Either way, record which in the notes. For each blocking finding, and each
    correction the user made, add a guard if a check could catch that whole class
    (`guards.md`), and record it with `T add-guard`; only what no check can catch goes in
    `<plans>/LEARNINGS.md`.
-7. Save the proof. For a step that changes what a user sees, keep what you verified with
+7. Save the proof. For a step whose app walk ran, keep what you verified with
    in `<plan>/evidence/<step id>/`: a screenshot of each state you walked (empty, loading,
    error, done), a short screen recording of the main flow when it moves, and for a flow
    with real states (a sync, a checkout, a download that resumes) a state chart. Record
@@ -367,8 +398,10 @@ When every step is done:
   that belongs in the README or a config comment there.
 - Record the results in the last step's notes. Set `meta.status` to `done` with
   `T set-meta`, and add a changelog entry.
+- Run `T cost <plan>/plan.js` with no step: the whole build's cost, and under "# Time"
+  how long its steps took against the project's earlier builds at the same effort.
 
 Then give the user a short summary: what was built, anything that differed from the plan
-and who decided it, any risk they accepted, what was never verified (with each check's
+and who decided it, the time line from "# Time" as it reads, any risk they accepted, what was never verified (with each check's
 final status, security checks first), and anything left for them to do (deploys, keys,
 manual checks).

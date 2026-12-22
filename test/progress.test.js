@@ -72,7 +72,7 @@ test('finds the build\'s step in its plan', async () => {
     meta: { title: 'Ledgerly', status: 'building' },
     steps: [{ id: 'S1', status: 'done' }, { id: 'S2', status: 'doing', title: 'Send job' }, { id: 'S3', status: 'todo' }],
   }) + ';\n');
-  assert.deepEqual(buildStep(plan), { title: 'Ledgerly', done: 1, total: 3, step: 'S2 Send job' });
+  assert.deepEqual(buildStep(plan), { title: 'Ledgerly', done: 1, total: 3, step: 'S2 Send job', left: '' }, 'no time left until two steps are measured');
   assert.equal(buildStep({ meta: { status: 'approved' }, steps: [{}] }), null);
   assert.equal(parsePlan('not a plan'), null);
 });
@@ -215,4 +215,14 @@ test('the answer Claude gets names the step, the time and what to do', async () 
   assert.match(limitAnswer('keep', 'S14', 'On-phone reading', m, 120), /^naqsha: S14 \(On-phone reading\) has run 2h 05m active · build 2h 05m, past the 2h 00m step limit\. The user pressed: keep going/);
   assert.match(limitAnswer('review', 'S14', 'x', m, 120), /end this step's review after the round in progress.*security and correctness stay blocking/);
   assert.match(limitAnswer('split', 'S14', 'x', m, 120), /move the rest of the step to a later step.*changelog as the user's decision/);
+});
+
+test("the time left comes from the build's own measured steps", async () => {
+  const { timeLeft } = await load();
+  const steps = ['S1', 'S2', 'S3', 'S4', 'S5', 'S6'].map((id, i) => ({ id, status: i < 4 ? 'done' : 'todo' }));
+  const cost = { steps: { S1: { minutes: 40 }, S2: { minutes: 60 }, S3: { minutes: 90 }, S4: { minutes: 120 } } };
+  assert.equal(timeLeft({ steps, cost }), '2–4 h left', 'two steps at 60 to 120 min');
+  assert.equal(timeLeft({ steps, cost: { steps: { S1: { minutes: 20 }, S2: { minutes: 30 } } } }), '40–60 min left');
+  assert.equal(timeLeft({ steps, cost: { steps: { S1: { minutes: 30 }, S2: { minutes: 75 } } } }), '60 min–2.5 h left');
+  assert.equal(timeLeft({ steps, cost: { steps: { S1: { minutes: 20 } } } }), '', 'one measured step says nothing');
 });
